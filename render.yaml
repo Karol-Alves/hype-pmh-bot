@@ -1,0 +1,25 @@
+services:
+  - type: worker
+    name: hype-police-bot
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m bot.main
+    envVars:
+      - key: DISCORD_TOKEN
+        sync: false
+      - key: GUILD_ID
+        sync: false
+      - key: CHANNEL_REGISTRO_ID
+        sync: false
+      - key: CHANNEL_APROVACAO_ID
+        sync: false
+      - key: CHANNEL_EXONERACOES_ID
+        sync: false
+      - key: SHEET_ID
+        sync: false
+      - key: GOOGLE_CREDENTIALS_B64
+        sync: false
+      - key: APPROVER_ROLE_NAMES
+        value: Alto Comando,RH,Comando RH
+      - key: POLICIA_ROLE_NAME
+        value: Polícia
