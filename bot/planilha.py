@@ -85,7 +85,7 @@ class Planilha:
         bloco = regras.grupo_bloco(patente, unidade)
         if bloco is None:
             raise ValueError("Unidade sem bloco na planilha: %s" % unidade)
-        nomes = [r[0] for r in self.ws.get("D%d:D400" % PRIMEIRA_LINHA)]
+        nomes = [(r[0] if r else "") for r in self.ws.get("D%d:D400" % PRIMEIRA_LINHA)]
         blocos = regras.localizar_blocos(nomes)
         if bloco >= len(blocos):
             raise RuntimeError("Bloco %d nao encontrado na aba Policia (blocos achados: %d)." % (bloco, len(blocos)))

@@ -47,7 +47,7 @@ Desbanimento automático a cada 5 min (aba `Bot_Bans`). Aprovadores extras por I
 
 ## Status
 - ✅ Regras puras testadas (`bot/regras.py`).
-- ⚠️ Integração com Discord e Google Sheets **escrita, mas ainda não testada** de ponta a ponta.
+- ✅ Testes automatizados com dublês (rodam no GitHub Actions). ⚠️ Teste real com Discord e Google Sheets ainda pendente.
 - ⚠️ Aba *Exoneração*: colunas detectadas pelo cabeçalho; confirmar no primeiro teste.
 - ✅ Fase 2 escrita (branch `fase-2-advertencia-ausencias`): `/advertencia`, `/ausencia`, conferência diária. Não testada de ponta a ponta.
 - 🔜 Fases seguintes: `/promocao`, `/apreensao` e ranking.
@@ -56,4 +56,7 @@ Desbanimento automático a cada 5 min (aba `Bot_Bans`). Aprovadores extras por I
 ```
 python -m unittest discover -s tests -t .
 ```
-Os testes cobrem só as regras puras (`bot/regras.py`). A integração com Discord e Google ainda **não foi testada**.
+Os testes (`tests/`) não precisam de internet nem de pacotes do Discord/Google: usam dublês (`tests/fakes.py`).
+Cobrem as regras, a escrita na planilha (blocos, linhas, abas auxiliares) e os fluxos do bot
+(registro, aprovação, exoneração, P3, ausência, desbanimento, conferência). Rodam sozinhos no GitHub Actions a cada push.
+Eles **não** substituem um teste real com o Discord e o Google: a API de verdade pode se comportar diferente dos dublês.
