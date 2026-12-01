@@ -32,10 +32,13 @@ class HypeBot(discord.Client):
         self.planilha = await asyncio.to_thread(Planilha, config.SHEET_ID, config.credenciais_google())
         self.add_view(RegistroView())
         self.add_view(AprovacaoView())
+        self.add_view(ExoneracaoP3View())
         guild = discord.Object(id=config.GUILD_ID)
         self.tree.copy_global_to(guild=guild)
         await self.tree.sync(guild=guild)
         desbanir_vencidos.start()
+        encerrar_ausencias.start()
+        conferencia_diaria.start()
 
     async def on_ready(self):
         log.info("Conectado como %s", self.user)
@@ -246,6 +249,29 @@ class ConfirmaView(discord.ui.View):
         self.stop()
 
 
+
+async def executar_exoneracao(guild, pessoa, nome, id_, linha, motivo, quem, tem_bl, td, rot):
+    """Planilha primeiro (se falhar, levanta e nada acontece no Discord). Devolve lista de avisos."""
+    problemas = []
+    await asyncio.to_thread(bot.planilha.registrar_exoneracao, nome, id_ or "", motivo, quem,
+                            f"BL {rot}" if tem_bl else "")
+    if linha:
+        await asyncio.to_thread(bot.planilha.remover, linha)
+    canal = bot.get_channel(config.CH_EXONERACOES)
+    if canal:
+        await canal.send(f"- Nome: {nome}\n- ID: {id_ or '?'}\n- Motivo: {motivo}",
+                         allowed_mentions=discord.AllowedMentions.none())
+    try:
+        if tem_bl:
+            ate = datetime.now(timezone.utc) + td
+            await guild.ban(pessoa, reason=f"Exoneração com BL ({rot}): {motivo}", delete_message_seconds=0)
+            await asyncio.to_thread(bot.planilha.salvar_ban, pessoa.id, ate.isoformat(), nome)
+        else:
+            await guild.kick(pessoa, reason=f"Exoneração: {motivo}")
+    except discord.Forbidden:
+        problemas.append("Sem permissão para expulsar/banir (cargo do bot abaixo do alvo).")
+    return problemas
+
 @bot.tree.command(name="exoneracao", description="Exonera um policial (Alto Comando / RH)")
 @app_commands.describe(pessoa="Quem será exonerado", motivo="Motivo da exoneração",
                        tem_bl="A pessoa tem BL da Polícia?",
@@ -277,29 +303,13 @@ async def exoneracao(i: discord.Interaction, pessoa: discord.Member, motivo: str
     if not view.ok:
         return await i.edit_original_response(content="Cancelado. Nada foi alterado.", view=None)
 
-    problemas = []
     try:
-        await asyncio.to_thread(bot.planilha.registrar_exoneracao, nome, id_ or "", motivo,
-                                i.user.display_name, f"BL {rot}" if tem_bl else "")
-        if linha:
-            await asyncio.to_thread(bot.planilha.remover, linha)
+        problemas = await executar_exoneracao(i.guild, pessoa, nome, id_, linha, motivo, i.user.display_name,
+                                              tem_bl, td, rot)
     except Exception as e:  # noqa
         log.exception("planilha")
         return await i.edit_original_response(
             content=f"❌ Falha na planilha, **nada foi feito no Discord**: `{e}`", view=None)
-    canal = bot.get_channel(config.CH_EXONERACOES)
-    if canal:
-        await canal.send(f"- Nome: {nome}\n- ID: {id_ or '?'}\n- Motivo: {motivo}",
-                         allowed_mentions=discord.AllowedMentions.none())
-    try:
-        if tem_bl:
-            ate = datetime.now(timezone.utc) + td
-            await i.guild.ban(pessoa, reason=f"Exoneração com BL ({rot}): {motivo}", delete_message_seconds=0)
-            await asyncio.to_thread(bot.planilha.salvar_ban, pessoa.id, ate.isoformat(), nome)
-        else:
-            await i.guild.kick(pessoa, reason=f"Exoneração: {motivo}")
-    except discord.Forbidden:
-        problemas.append("Sem permissão para expulsar/banir (cargo do bot abaixo do alvo).")
     await i.edit_original_response(
         content="✅ Exoneração concluída." + ("\n⚠️ " + "\n⚠️ ".join(problemas) if problemas else ""), view=None)
 
@@ -320,6 +330,181 @@ async def desbanir_vencidos():
             await asyncio.to_thread(bot.planilha.apagar_ban, linha)
     except Exception:  # noqa
         log.exception("erro no desbanimento automatico")
+
+
+
+# =====================================================================
+# /advertencia
+# =====================================================================
+@bot.tree.command(name="advertencia", description="Aplica uma advertência (Alto Comando / RH)")
+@app_commands.describe(pessoa="Policial advertido", nivel="Verbal, P1, P2 ou P3 (P3 pede exoneração)",
+                       motivo="Motivo", tem_bl="(P3) a pessoa tem BL da Polícia?",
+                       duracao="(P3 com BL) tempo do ban, ex.: 7 D ou 2 M")
+@app_commands.choices(nivel=[app_commands.Choice(name=n, value=n) for n in regras.NIVEIS_ADVERTENCIA])
+async def advertencia(i: discord.Interaction, pessoa: discord.Member, nivel: app_commands.Choice[str],
+                      motivo: str, tem_bl: bool = False, duracao: Optional[str] = None):
+    if not await bot.pode_aprovar(i.user, "advertencia"):
+        return await i.response.send_message("Você não pode usar este comando.", ephemeral=True)
+    td = rot = None
+    if nivel.value == "P3" and tem_bl:
+        td, rot = regras.parse_duracao(duracao or "")
+        if td is None:
+            return await i.response.send_message(f"❌ {rot}", ephemeral=True)
+    await i.response.defer(ephemeral=True)
+    apelido = pessoa.nick or pessoa.display_name
+    id_ = regras.id_do_apelido(apelido)
+    nome = apelido.split("|", 1)[1].strip() if "|" in apelido else apelido
+    linha = await asyncio.to_thread(bot.planilha.buscar_por_id, id_) if id_ else None
+    if not linha:
+        return await i.followup.send("❌ Não achei essa pessoa na planilha (apelido precisa ser `ID | Nome`).",
+                                     ephemeral=True)
+    await asyncio.to_thread(bot.planilha.log_advertencia, id_, nome, nivel.value, motivo, i.user.display_name)
+    if nivel.value == "Verbal":
+        return await i.followup.send(f"✅ Advertência verbal registrada para {nome}.", ephemeral=True)
+    if nivel.value in ("P1", "P2"):
+        n = int(nivel.value[1])
+        if await asyncio.to_thread(bot.planilha.punicao_marcada, linha, n):
+            return await i.followup.send(f"⚠️ {nome} já tem {nivel.value} marcada. Log registrado, planilha mantida.",
+                                         ephemeral=True)
+        await asyncio.to_thread(bot.planilha.marcar_punicao, linha, n)
+        return await i.followup.send(f"✅ {nivel.value} marcada na planilha para {nome}.", ephemeral=True)
+    # P3: so gera pedido, nunca exonera sozinho
+    canal = bot.get_channel(config.CH_APROVACAO)
+    if canal is None:
+        return await i.followup.send("❌ Canal de aprovação não configurado.", ephemeral=True)
+    emb = discord.Embed(title="Pedido de exoneração (P3)", color=discord.Color.orange())
+    emb.add_field(name="Pessoa", value=f"<@{pessoa.id}>")
+    emb.add_field(name="Nome", value=nome)
+    emb.add_field(name="ID", value=id_)
+    emb.add_field(name="Motivo", value=f"P3 - {motivo}", inline=False)
+    emb.add_field(name="BL", value=f"Sim, {rot}" if tem_bl else "Não")
+    emb.add_field(name="Duração", value=duracao.strip() if tem_bl else "-")
+    emb.add_field(name="Solicitante", value=i.user.mention)
+    emb.set_footer(text=f"uid:{pessoa.id}")
+    await canal.send(embed=emb, view=ExoneracaoP3View(), allowed_mentions=discord.AllowedMentions.none())
+    await i.followup.send("✅ P3 registrada. Pedido de exoneração enviado para aprovação humana.", ephemeral=True)
+
+
+class ExoneracaoP3View(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label="Aprovar exoneração", style=discord.ButtonStyle.danger, custom_id="exo:aprovar")
+    async def aprovar(self, i: discord.Interaction, _):
+        if not await bot.pode_aprovar(i.user, "exoneracao"):
+            return await i.response.send_message("Você não pode aprovar exonerações.", ephemeral=True)
+        if i.message.id in bot._em_andamento:
+            return await i.response.send_message("Já está sendo processado.", ephemeral=True)
+        bot._em_andamento.add(i.message.id)
+        try:
+            await i.response.defer()
+            emb = i.message.embeds[0]
+            c = _campos(emb)
+            uid = int(emb.footer.text.split(":")[1])
+            pessoa = i.guild.get_member(uid)
+            if pessoa is None:
+                return await i.followup.send("A pessoa não está mais no servidor. Recuse e trate manualmente.",
+                                             ephemeral=True)
+            tem_bl = c["BL"].startswith("Sim")
+            td, rot = regras.parse_duracao(c["Duração"]) if tem_bl else (None, None)
+            linha = await asyncio.to_thread(bot.planilha.buscar_por_id, c["ID"])
+            problemas = await executar_exoneracao(i.guild, pessoa, c["Nome"], c["ID"], linha, c["Motivo"],
+                                                  i.user.display_name, tem_bl, td, rot)
+            emb.color = discord.Color.dark_red()
+            emb.add_field(name="Resultado", value=f"✅ Exonerado, aprovado por {i.user.mention}", inline=False)
+            if problemas:
+                emb.add_field(name="Atenção", value="\n".join(problemas), inline=False)
+            await i.message.edit(embed=emb, view=None)
+        except Exception as e:  # noqa
+            log.exception("p3")
+            await i.followup.send(f"❌ Erro: `{e}`", ephemeral=True)
+        finally:
+            bot._em_andamento.discard(i.message.id)
+
+    @discord.ui.button(label="Recusar", style=discord.ButtonStyle.secondary, custom_id="exo:recusar")
+    async def recusar(self, i: discord.Interaction, _):
+        if not await bot.pode_aprovar(i.user, "exoneracao"):
+            return await i.response.send_message("Você não pode recusar.", ephemeral=True)
+        emb = i.message.embeds[0]
+        emb.color = discord.Color.light_grey()
+        emb.add_field(name="Resultado", value=f"❌ Recusado por {i.user.mention}", inline=False)
+        await i.response.edit_message(embed=emb, view=None)
+
+
+# =====================================================================
+# /ausencia (substitui o Hype Police APP)
+# =====================================================================
+@bot.tree.command(name="ausencia", description="Registra sua ausência (você fica como AUSENTE na planilha)")
+@app_commands.describe(tempo="Por quanto tempo (ex.: 7 D ou 1 M)", motivo="Motivo da ausência")
+async def ausencia(i: discord.Interaction, tempo: str, motivo: str):
+    td, rot = regras.parse_duracao(tempo)
+    if td is None:
+        return await i.response.send_message(f"❌ {rot}", ephemeral=True)
+    apelido = i.user.nick or i.user.display_name
+    id_ = regras.id_do_apelido(apelido)
+    if not id_:
+        return await i.response.send_message("Seu apelido precisa estar no padrão `ID | Nome`.", ephemeral=True)
+    await i.response.defer(ephemeral=True)
+    linha = await asyncio.to_thread(bot.planilha.buscar_por_id, id_)
+    if not linha:
+        return await i.followup.send("❌ Você não está na planilha. Fale com o RH.", ephemeral=True)
+    if await asyncio.to_thread(bot.planilha.ausencia_ativa, id_):
+        return await i.followup.send("Você já tem uma ausência ativa.", ephemeral=True)
+    nome = apelido.split("|", 1)[1].strip()
+    ate = datetime.now(timezone.utc) + td
+    proto = await asyncio.to_thread(bot.planilha.nova_ausencia, id_, nome, ate.isoformat(), motivo)
+    await asyncio.to_thread(bot.planilha.set_status, linha, "AUSENTE")
+    canal = bot.get_channel(config.CH_AUSENCIAS)
+    if canal:
+        await canal.send(f"**Ausência #{proto}** - {i.user.mention}\nTempo: {rot} (até <t:{int(ate.timestamp())}:d>)\n"
+                         f"Motivo: {motivo}", allowed_mentions=discord.AllowedMentions.none())
+    await i.followup.send(f"✅ Ausência #{proto} registrada por {rot}. Você volta a ATIVO sozinho no fim do prazo.",
+                          ephemeral=True)
+
+
+@tasks.loop(minutes=15)
+async def encerrar_ausencias():
+    try:
+        for linha_aba, proto, id_ in await asyncio.to_thread(bot.planilha.ausencias_vencidas):
+            linha = await asyncio.to_thread(bot.planilha.buscar_por_id, id_)
+            if linha:
+                await asyncio.to_thread(bot.planilha.set_status, linha, "ATIVO")
+            await asyncio.to_thread(bot.planilha.encerrar_ausencia, linha_aba)
+            canal = bot.get_channel(config.CH_AUSENCIAS)
+            if canal:
+                await canal.send(f"Ausência #{proto} encerrada, ID {id_} voltou para ATIVO.")
+    except Exception:  # noqa
+        log.exception("erro ao encerrar ausencias")
+
+
+# =====================================================================
+# conferencia diaria (somente relatorio, nao altera nada)
+# =====================================================================
+@tasks.loop(hours=24)
+async def conferencia_diaria():
+    try:
+        guild = bot.get_guild(config.GUILD_ID)
+        cargo = achar_cargo(guild, config.POLICIA_ROLE_NAME)
+        if cargo is None:
+            return
+        no_discord = {}
+        for m in cargo.members:
+            id_ = regras.id_do_apelido(m.nick or m.display_name)
+            no_discord[id_ or f"sem-id:{m.id}"] = m
+        so_d, so_p = regras.comparar_ids([k for k in no_discord if not k.startswith("sem-id")],
+                                         await asyncio.to_thread(bot.planilha.ids_da_planilha))
+        sem_id = [m.mention for k, m in no_discord.items() if k.startswith("sem-id")]
+        if not (so_d or so_p or sem_id):
+            return
+        canal = bot.get_channel(config.CH_CONFERENCIA or config.CH_APROVACAO)
+        if canal:
+            txt = "**Conferência diária (cargo Polícia x planilha)**\n"
+            if so_d: txt += "No Discord e fora da planilha: " + ", ".join(f"{no_discord[k].mention} ({k})" for k in so_d) + "\n"
+            if so_p: txt += "Na planilha sem membro no Discord: " + ", ".join(so_p) + "\n"
+            if sem_id: txt += "Apelido fora do padrão `ID | Nome`: " + ", ".join(sem_id)
+            await canal.send(txt[:1900], allowed_mentions=discord.AllowedMentions.none())
+    except Exception:  # noqa
+        log.exception("erro na conferencia diaria")
 
 
 # =====================================================================

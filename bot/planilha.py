@@ -195,3 +195,47 @@ class Planilha:
 
     def apagar_ban(self, linha):
         self._aba("Bot_Bans", ["ID Discord", "Desbanir em (ISO)", "Nome"]).delete_rows(linha)
+
+    # ---------- fase 2 ----------
+    def set_status(self, linha, status):
+        self.ws.update_cell(linha, C_STATUS, status)
+
+    def punicao_marcada(self, linha, nivel):
+        v = self.ws.cell(linha, C_PUNICAO[0] + (nivel - 1), value_render_option="UNFORMATTED_VALUE").value
+        return str(v).strip().upper() in ("TRUE", "VERDADEIRO", "1")
+
+    def log_advertencia(self, id_, nome, nivel, motivo, quem):
+        ws = self._aba("Bot_Advertencias", ["Data", "ID", "Nome", "Nível", "Motivo", "Aplicada por"])
+        ws.append_row([datetime.now(BR).strftime("%d/%m/%Y %H:%M"), str(id_), nome, nivel, motivo, quem],
+                      value_input_option="USER_ENTERED")
+
+    def nova_ausencia(self, id_, nome, ate_iso, motivo):
+        """Cria a ausencia e devolve o numero do protocolo."""
+        ws = self._aba("Bot_Ausencias", ["Protocolo", "ID", "Nome", "Até (ISO)", "Motivo", "Status"])
+        protocolo = len(ws.get_all_values())  # cabecalho conta como 1 => primeiro protocolo = 1
+        ws.append_row([protocolo, str(id_), nome, ate_iso, motivo, "ATIVA"])
+        return protocolo
+
+    def ausencias_vencidas(self):
+        """[(linha_na_aba, protocolo, id)] das ausencias ATIVAS cujo prazo acabou."""
+        ws = self._aba("Bot_Ausencias", ["Protocolo", "ID", "Nome", "Até (ISO)", "Motivo", "Status"])
+        agora, saida = datetime.now(timezone.utc), []
+        for k, r in enumerate(ws.get_all_values()[1:], start=2):
+            try:
+                if r[5].strip().upper() == "ATIVA" and datetime.fromisoformat(r[3]) <= agora:
+                    saida.append((k, r[0], r[1]))
+            except (IndexError, ValueError):
+                continue
+        return saida
+
+    def encerrar_ausencia(self, linha_aba):
+        ws = self._aba("Bot_Ausencias", ["Protocolo", "ID", "Nome", "Até (ISO)", "Motivo", "Status"])
+        ws.update_cell(linha_aba, 6, "ENCERRADA")
+
+    def ausencia_ativa(self, id_):
+        ws = self._aba("Bot_Ausencias", ["Protocolo", "ID", "Nome", "Até (ISO)", "Motivo", "Status"])
+        return any(len(r) > 5 and r[1].strip() == str(id_) and r[5].strip().upper() == "ATIVA"
+                   for r in ws.get_all_values()[1:])
+
+    def ids_da_planilha(self):
+        return [str(r[0]).strip() for r in self._linhas() if str(r[2]).strip() and str(r[0]).strip()]

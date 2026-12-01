@@ -13,6 +13,12 @@ Fase 1: **registro** (formulário, validação, aprovação RH/Alto Comando) e *
 | `/painel_registro` | Alto Comando / RH | posta o botão no canal atual |
 | `/exoneracao pessoa motivo tem_bl [duracao]` | Alto Comando / RH | pede confirmação; sem BL expulsa, com BL bane (`7 D`, `2 M`); remove da planilha e grava na aba Exoneração |
 
+| `/advertencia pessoa nivel motivo` | Alto Comando / RH | Verbal: só registra (aba `Bot_Advertencias`). P1/P2: marca o checkbox. **P3: só abre um pedido de exoneração**, executado apenas com aprovação humana |
+| `/ausencia tempo motivo` | qualquer policial | marca AUSENTE na planilha (protocolo na aba `Bot_Ausencias`) e volta para ATIVO sozinho no fim do prazo |
+
+Rotinas automáticas: desbanimento (5 min), fim de ausência (15 min) e **conferência diária** do cargo Polícia x planilha
+(só relatório, não altera nada; roda também uma vez ao ligar o bot).
+
 Desbanimento automático a cada 5 min (aba `Bot_Bans`). Aprovadores extras por ID: aba `Bot_Config`
 (coluna A = `registro`, `exoneracao` ou `todas`; coluna B = ID do Discord).
 
@@ -23,7 +29,7 @@ Desbanimento automático a cada 5 min (aba `Bot_Bans`). Aprovadores extras por I
 2. **Google**: ative a Google Sheets API, crie uma *conta de serviço*, baixe a chave JSON e
    compartilhe a planilha com o e-mail dela (Editor). Converta a chave: `base64 -w0 chave.json`.
 3. **Deploy (Railway)**: *New Project → Deploy from GitHub repo*. Em *Variables* coloque as do `.env.example`
-   (token, IDs de servidor/canais, `SHEET_ID`, `GOOGLE_CREDENTIALS_B64`). Tipo de serviço: worker (usa o `Procfile`).
+   (token, IDs de servidor/canais — `CHANNEL_AUSENCIAS_LOG_ID` e `CHANNEL_CONFERENCIA_ID` são opcionais — `SHEET_ID`, `GOOGLE_CREDENTIALS_B64`). Tipo de serviço: worker (usa o `Procfile`).
    No Render, use o `render.yaml` (Background Worker).
 4. **Ordenação**: escritas por API não disparam o `onEdit` da planilha. O bot já insere a linha no bloco certo;
    para reordenar por cursos/unidade, crie no Apps Script um gatilho por tempo (a cada 5–10 min) para `ordenarAgora`.
@@ -43,7 +49,8 @@ Desbanimento automático a cada 5 min (aba `Bot_Bans`). Aprovadores extras por I
 - ✅ Regras puras testadas (`bot/regras.py`).
 - ⚠️ Integração com Discord e Google Sheets **escrita, mas ainda não testada** de ponta a ponta.
 - ⚠️ Aba *Exoneração*: colunas detectadas pelo cabeçalho; confirmar no primeiro teste.
-- 🔜 Fases seguintes: `/advertencia` e ausências, `/promocao`, `/apreensao` e ranking.
+- ✅ Fase 2 escrita (branch `fase-2-advertencia-ausencias`): `/advertencia`, `/ausencia`, conferência diária. Não testada de ponta a ponta.
+- 🔜 Fases seguintes: `/promocao`, `/apreensao` e ranking.
 
 ## Desenvolvimento
 ```

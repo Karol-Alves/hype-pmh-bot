@@ -105,3 +105,12 @@ def localizar_blocos(nomes, primeira_linha=7):
             blocos.append((ini, linha - 1))
             ini = None
     return blocos
+
+
+def comparar_ids(ids_discord, ids_planilha):
+    """Conferencia diaria: (so_no_discord, so_na_planilha)."""
+    d, p = set(ids_discord), set(ids_planilha)
+    return sorted(d - p, key=int), sorted(p - d, key=int)
+
+
+NIVEIS_ADVERTENCIA = ["Verbal", "P1", "P2", "P3"]

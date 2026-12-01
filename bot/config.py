@@ -13,6 +13,8 @@ GUILD_ID = _int("GUILD_ID")
 CH_REGISTRO = _int("CHANNEL_REGISTRO_ID")
 CH_APROVACAO = _int("CHANNEL_APROVACAO_ID")
 CH_EXONERACOES = _int("CHANNEL_EXONERACOES_ID")
+CH_AUSENCIAS = _int("CHANNEL_AUSENCIAS_LOG_ID")      # opcional
+CH_CONFERENCIA = _int("CHANNEL_CONFERENCIA_ID")      # opcional (padrao: canal de aprovacao)
 SHEET_ID = os.getenv("SHEET_ID", "")
 APPROVER_ROLE_NAMES = [n.strip().lower() for n in
                        os.getenv("APPROVER_ROLE_NAMES", "Alto Comando,RH,Comando RH").split(",") if n.strip()]
