@@ -29,6 +29,22 @@ Desbanimento automático a cada 5 min (aba `Bot_Bans`). Aprovadores extras por I
    para reordenar por cursos/unidade, crie no Apps Script um gatilho por tempo (a cada 5–10 min) para `ordenarAgora`.
 5. Primeira execução em **servidor de teste**, com uma cópia da planilha (`SHEET_ID` da cópia).
 
+## Deploy automático (Railway)
+1. No Railway, **New Project → Deploy from GitHub repo → hype-police-bot**, branch `main`.
+2. Em *Settings → Deploy*, deixe **Automatic Deployments** ligado: cada merge na `main` republica o bot.
+3. Variáveis ficam só no Railway (*Variables*), nunca no código.
+
+## Fluxo de trabalho
+- Cada fase nova é desenvolvida pela Claude em uma **branch** (`fase-2-advertencia`, ...) com um **pull request**.
+- Você revisa e dá o merge na `main`; só então o Railway publica.
+- Nada vai ao ar sem a sua aprovação.
+
+## Status
+- ✅ Regras puras testadas (`bot/regras.py`).
+- ⚠️ Integração com Discord e Google Sheets **escrita, mas ainda não testada** de ponta a ponta.
+- ⚠️ Aba *Exoneração*: colunas detectadas pelo cabeçalho; confirmar no primeiro teste.
+- 🔜 Fases seguintes: `/advertencia` e ausências, `/promocao`, `/apreensao` e ranking.
+
 ## Desenvolvimento
 ```
 python -m unittest discover -s tests -t .
