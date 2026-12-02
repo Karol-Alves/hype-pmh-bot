@@ -49,6 +49,9 @@ class T(unittest.TestCase):
         self.assertEqual(localizar_blocos(["a", "b", "", "c", "", ""]), [(7, 8), (10, 10)])
         self.assertEqual(localizar_blocos(["a", "b"]), [(7, 8)])
 
+    def test_comparar(self):
+        self.assertEqual(comparar_ids({"1", "2", "10"}, {"2", "3"}), (["1", "10"], ["3"]))
+
 
 if __name__ == "__main__":
     unittest.main()
