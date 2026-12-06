@@ -184,6 +184,13 @@ class FakeWS:
             self.g[(int(m[2]), _col(m[1]))] = it["values"][0][0]
         self.chamadas.append(("batch_update", itens))
 
+    def batch_clear(self, rngs):
+        for rng in rngs:
+            m = re.fullmatch(r"([A-Z]+)(\d+):([A-Z]+)(\d+)", rng)
+            for r in range(int(m[2]), int(m[4]) + 1):
+                for c in range(_col(m[1]), _col(m[3]) + 1):
+                    self.g.pop((r, c), None)
+
     def append_row(self, valores, value_input_option=None):
         r = self._max() + 1
         for j, v in enumerate(valores, 1):
@@ -223,6 +230,16 @@ class FakeSH:
                 for w in self.abas.values():
                     if w.id == sid:
                         w.protegida = [rq["addProtectedRange"]["protectedRange"]]
+            if "sortRange" in rq:
+                ws = self.abas["Policia"]
+                g = rq["sortRange"]["range"]
+                r0, r1, c0, c1 = g["startRowIndex"] + 1, g["endRowIndex"], g["startColumnIndex"] + 1, g["endColumnIndex"]
+                kcol = rq["sortRange"]["sortSpecs"][0]["dimensionIndex"] + 1
+                linhas = [{c: ws.g.get((r, c), "") for c in range(c0, c1 + 1)} for r in range(r0, r1 + 1)]
+                linhas.sort(key=lambda d: d[kcol])
+                for k, d in enumerate(linhas):
+                    for c, v in d.items():
+                        ws.g[(r0 + k, c)] = v
             if "insertDimension" in rq:
                 ws = self.abas["Policia"]
                 ws.inserir_linha(rq["insertDimension"]["range"]["startIndex"] + 1)

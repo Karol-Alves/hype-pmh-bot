@@ -26,6 +26,8 @@ CH_AUSENCIAS = _canal("CHANNEL_AUSENCIAS_LOG_ID")      # opcional (padrao: canal
 CH_CONFERENCIA = _canal("CHANNEL_CONFERENCIA_ID")      # opcional (padrao: canal de aprovacao)
 CH_APREENSOES = _canal("CHANNEL_APREENSOES_ID")        # opcional: onde o bot reposta a foto da apreensao
 CH_RANKING = _canal("CHANNEL_RANKING_ID")              # opcional (padrao: canal de apreensoes)
+CH_ADVERTENCIAS = _canal("CHANNEL_ADVERTENCIAS_ID", "advertencias")   # onde o bot posta as advertencias
+CH_PROMOCOES = _canal("CHANNEL_PROMOCOES_ID", "promocoes")            # onde o bot publica as promocoes aprovadas
 SHEET_ID = os.getenv("SHEET_ID", "")
 APPROVER_ROLE_NAMES = [n.strip().lower() for n in
                        os.getenv("APPROVER_ROLE_NAMES", "Alto Comando,RH,Comando RH").split(",") if n.strip()]

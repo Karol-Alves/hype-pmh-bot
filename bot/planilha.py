@@ -145,11 +145,18 @@ class Planilha:
         nova, _ = self._abrir_linha(patente, unidade)
         itens = [(_a1(nova, C_ID), str(id_)), (_a1(nova, C_NOME), nome), (_a1(nova, C_PATENTE), txt_patente),
                  (_a1(nova, C_UNIDADE), unidade), (_a1(nova, C_STATUS), STATUS_ATIVO), (_a1(nova, C_DATA), data)]
-        for a, b in (C_CURSOS, C_FUNCOES, C_PUNICAO):
-            itens += [(_a1(nova, c), False) for c in range(a, b + 1)]
         self.ws.batch_update([{"range": a, "values": [[v]]} for a, v in itens],
                              value_input_option="USER_ENTERED")
-        return nova
+        # checkboxes: booleano de verdade (RAW). Com USER_ENTERED a planilha em portugues grava o TEXTO "FALSE".
+        caixas = []
+        for a, b in (C_CURSOS, C_FUNCOES, C_PUNICAO):
+            caixas += [{"range": _a1(nova, c), "values": [[False]]} for c in range(a, b + 1)]
+        self.ws.batch_update(caixas, value_input_option="RAW")
+        try:
+            self.ordenar_bloco_da_linha(nova)
+        except Exception:  # noqa  (ordenar e conforto; a linha ja esta no bloco certo)
+            pass
+        return self.buscar_por_id(id_) or nova
 
     def promover(self, linha, nova_patente):
         """Troca a patente. Se a nova patente pertence a outro bloco (ex.: Cabo -> 3o Sargento),
@@ -159,13 +166,61 @@ class Planilha:
         txt = self.texto_patente(nova_patente, linha)
         if regras.grupo_bloco(info["patente"], info["unidade"]) == regras.grupo_bloco(nova_patente, info["unidade"]):
             self.ws.update_cell(linha, C_PATENTE, txt)
-            return linha
+            return self._ordenar_e_achar(linha, info["id"])
         valores = self._linha_crua(linha)
         valores[C_PATENTE - C_ID] = txt
         nova, _ = self._abrir_linha(nova_patente, info["unidade"])
-        self.ws.update("C%d:AF%d" % (nova, nova), [valores], value_input_option="USER_ENTERED")
+        self.ws.update("C%d:AF%d" % (nova, nova), [valores], value_input_option="RAW")
         self.ws.delete_rows(linha + 1 if nova <= linha else linha)
-        return nova if nova <= linha else nova - 1
+        return self._ordenar_e_achar(nova if nova <= linha else nova - 1, info["id"])
+
+    def _ordenar_e_achar(self, linha, id_):
+        try:
+            self.ordenar_bloco_da_linha(linha)
+        except Exception:  # noqa
+            pass
+        return self.buscar_por_id(id_) or linha
+
+    def ordenar_bloco_da_linha(self, linha):
+        """Reordena o bloco onde a linha esta (a planilha so reordena sozinha em edicao manual).
+        Usa a coluna AH como chave temporaria e o sortRange do Google, que move a linha inteira com formato."""
+        for ini, fim in self._blocos().values():
+            if ini <= linha <= fim:
+                break
+        else:
+            return
+        if fim <= ini:
+            return
+        dados = self.ws.get("C%d:AF%d" % (ini, fim), value_render_option="UNFORMATTED_VALUE")
+        dados = [list(r) + [""] * (LARGURA - len(r)) for r in dados]
+        q0 = C_CURSOS[0] - C_ID
+        chaves = []
+        for r in dados:
+            marcados = sum(1 for v in r[q0:q0 + 6] if _bool(v))
+            data = self.ws_data_txt(r[C_DATA - C_ID])
+            chaves.append(regras.chave_ordem(r[C_PATENTE - C_ID], r[C_UNIDADE - C_ID], marcados, data, r[C_NOME - C_ID]))
+        ordem = sorted(range(len(chaves)), key=lambda k: chaves[k])
+        posicao = [0] * len(ordem)
+        for pos, k in enumerate(ordem):
+            posicao[k] = pos
+        if posicao == list(range(len(posicao))):
+            return
+        COL_AUX = 34  # AH
+        sid = self.ws.id
+        self.ws.update("AH%d:AH%d" % (ini, fim), [[p] for p in posicao], value_input_option="RAW")
+        self.sh.batch_update({"requests": [{"sortRange": {
+            "range": {"sheetId": sid, "startRowIndex": ini - 1, "endRowIndex": fim,
+                      "startColumnIndex": 1, "endColumnIndex": COL_AUX},
+            "sortSpecs": [{"dimensionIndex": COL_AUX - 1, "sortOrder": "ASCENDING"}]}}]})
+        self.ws.batch_clear(["AH%d:AH%d" % (ini, fim)])
+
+    @staticmethod
+    def ws_data_txt(v):
+        """Data crua da planilha (numero serial ou texto) -> 'dd/mm/aaaa'."""
+        if isinstance(v, (int, float)) and v > 1000:
+            d = datetime(1899, 12, 30) + timedelta(days=float(v))
+            return d.strftime("%d/%m/%Y")
+        return str(v or "")
 
     def remover(self, linha):
         self.ws.delete_rows(linha)

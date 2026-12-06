@@ -6,8 +6,8 @@ from datetime import timedelta
 PATENTES = ["Coronel", "Ten. Coronel", "Major", "Capitão", "1º Tenente", "2º Tenente",
             "Aspirante", "Subtenente", "1º Sargento", "2º Sargento", "3º Sargento",
             "Cabo", "Soldado", "Aluno"]
-UNIDADES_REGISTRO = ["RPM", "TOR", "GRR", "GAT", "COTH"]
-SUBDIVISAO_DE = {"GAT": "RPM", "COTH": "TOR"}
+UNIDADES_REGISTRO = ["RPM", "TOR", "GRR", "GAT"]
+SUBDIVISAO_DE = {"COTH": "TOR"}   # GAT agora e unidade propria (cargo GAT)
 PARTICULAS = {"de", "da", "do", "das", "dos", "di", "e"}
 
 # Blocos da aba Policia. Os dois primeiros sao fixos (oficiais; comandantes e sargentos);
@@ -191,3 +191,30 @@ def ranking_por_unidade(registros):
         nomes[str(r["id"])] = r["nome"]
     return {u: sorted(((nomes[i], i, q) for i, q in d.items()), key=lambda x: (-x[2], x[0].lower()))
             for u, d in sorted(cont.items())}
+
+
+# ---------------- ordenacao dentro de um bloco (mesma regra do Apps Script) ----------------
+ORDEM_UNIDADES = ["Comando-Geral", "Sub. Comando-Geral", "Alto Comando", "PMH", "GIP", "RH", "RPM", "PEN",
+                  "TOR", "COTH", "GRR", "GAT", "GTM"]
+
+
+def _data_chave(txt):
+    m = re.match(r"\s*(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?", str(txt or ""))
+    if not m:
+        return (9999, 99, 99)
+    ano = int(m.group(3)) if m.group(3) else 0
+    return (ano, int(m.group(2)), int(m.group(1)))
+
+
+def chave_ordem(patente_txt, unidade, cursos_marcados, data_txt, nome):
+    """1) comandante (C) / responsavel (R) primeiro  2) patente  3) unidade  4) mais cursos  5) entrou antes  6) nome."""
+    pat = normalizar_patente(patente_txt)
+    i_pat = PATENTES.index(pat) if pat else 99
+    base = unidade_base(unidade)
+    i_uni = ORDEM_UNIDADES.index(base) if base in ORDEM_UNIDADES else 99
+    # oficiais (Coronel..Capitao) seguem so a patente; abaixo disso o comandante (C) / responsavel (R) vem antes
+    if i_pat <= 3:
+        grupo = 0
+    else:
+        grupo = 1 if re.match(r"\s*\([CR]\)", str(unidade or "")) else 2
+    return (grupo, i_pat, i_uni, -int(cursos_marcados), _data_chave(data_txt), str(nome).lower())

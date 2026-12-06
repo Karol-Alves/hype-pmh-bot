@@ -58,7 +58,7 @@ class TestPlanilha(unittest.TestCase):
     def test_inserir_soldado_gat_vai_para_bloco_gat(self):
         p, ws, sh = montar()
         nova = p.inserir("50", "Zeca Novo", "Soldado", "GAT")
-        self.assertEqual(nova, 25)
+        self.assertEqual(nova, 25)                       # Kami tem mais cursos, Zeca fica embaixo
         self.assertEqual(ws.g[(25, C_NOME)], "Zeca Novo")
         self.assertEqual(ws.g[(25, C_UNIDADE)], "GAT")
         self.assertEqual(ws.g[(25, C_PATENTE)], "︿ | Soldado ")      # texto exato do menu
@@ -72,7 +72,7 @@ class TestPlanilha(unittest.TestCase):
 
     def test_inserir_blocos_certos(self):
         casos = [("Capitão", "RPM", 9), ("3º Sargento", "GRR", 12), ("Aluno", "RPM", 15),
-                 ("Cabo", "TOR", 21), ("Cabo", "COTH", 21), ("Aluno", "GRR", 23), ("Soldado", "PEN", 18)]
+                 ("Cabo", "TOR", 20), ("Cabo", "COTH", 20), ("Aluno", "GRR", 23), ("Soldado", "PEN", 18)]
         for pat, uni, esperado in casos:
             p, ws, _ = montar()
             self.assertEqual(p.inserir("60", "Teste Nome", pat, uni), esperado, (pat, uni))
@@ -82,6 +82,28 @@ class TestPlanilha(unittest.TestCase):
         p.inserir("60", "Teste Nome", "Aluno", "RPM")
         self.assertEqual(ws.g[(18, C_NOME)], "Ze Pilintra")
         self.assertEqual(ws.g[(25, C_NOME)], "Kami Kapa")
+
+    def test_insercao_ordena_o_bloco(self):
+        p, ws, _ = montar()
+        for c in range(C_CURSOS[0], C_CURSOS[1] + 1):
+            ws.set(24, c, False)                       # Kami (GAT) sem cursos
+        nova = p.inserir("50", "Zeca Novo", "Soldado", "GAT")   # Zeca entra sem cursos tambem, mas depois
+        self.assertEqual(ws.g[(24, C_NOME)], "Kami Kapa")
+        self.assertEqual(ws.g[(25, C_NOME)], "Zeca Novo")
+        self.assertEqual(nova, 25)
+        ws.set(25, C_CURSOS[0], True)                  # Zeca ganha um curso -> sobe ao ordenar
+        p.ordenar_bloco_da_linha(25)
+        self.assertEqual(ws.g[(24, C_NOME)], "Zeca Novo")
+        self.assertEqual(ws.g[(25, C_NOME)], "Kami Kapa")
+        self.assertEqual(ws.g[(25, C_STATUS)], "ATIVO")   # a linha inteira foi junto
+        self.assertNotIn((24, 34), ws.g)                  # coluna auxiliar limpa
+
+    def test_patente_antes_de_cursos(self):
+        p, ws, _ = montar()
+        nova = p.inserir("51", "Ana Nova", "Cabo", "RPM")       # Cabo entra no fim do RPM, mas sobe acima do Soldado
+        self.assertEqual(nova, 14)
+        self.assertEqual(ws.g[(14, C_NOME)], "Ana Nova")
+        self.assertEqual(ws.g[(15, C_NOME)], "Fabi Zeta")
 
     def test_unidade_sem_bloco(self):
         p, _, _ = montar()

@@ -127,8 +127,9 @@ class RegistroView(discord.ui.View):
 
 
 class RegistroModal(discord.ui.Modal, title="Registro - Polícia Militar Hype"):
-    nome = discord.ui.TextInput(label="Nome e sobrenome", placeholder="Lucas Alves", max_length=40)
-    id_ = discord.ui.TextInput(label="ID", placeholder="4065", max_length=7)
+    nome = discord.ui.TextInput(label="Nome e sobrenome (iniciais maiúsculas)",
+                                placeholder="Ex.: Lucas Alves  (sem números, apelidos ou símbolos)", max_length=40)
+    id_ = discord.ui.TextInput(label="ID / passaporte da cidade (só números)", placeholder="Ex.: 4065", max_length=7)
 
     async def on_submit(self, interaction: discord.Interaction):
         nome, erro = regras.validar_nome(self.nome.value)
@@ -144,7 +145,8 @@ class RegistroModal(discord.ui.Modal, title="Registro - Polícia Militar Hype"):
                 f"❌ O ID **{id_}** já está registrado na planilha. Se for o seu, fale com o RH.", ephemeral=True)
         view = EscolhaView(interaction.user.id, nome, id_)
         await interaction.followup.send(
-            f"**{nome}** (ID {id_})\nEscolha a patente e a unidade e clique em **Enviar pedido**.",
+            f"**{nome}** (ID {id_})\nEscolha a **patente** e a **unidade** nos menus abaixo e clique em "
+            "**Enviar pedido**. Confira antes: depois de enviado, só o RH muda.",
             view=view, ephemeral=True)
 
 
@@ -156,9 +158,7 @@ class EscolhaView(discord.ui.View):
         sp = discord.ui.Select(placeholder="Patente", options=[
             discord.SelectOption(label=p) for p in ("Aluno", "Soldado", "Cabo")])
         su = discord.ui.Select(placeholder="Unidade", options=[
-            discord.SelectOption(label=u, description=(f"Subdivisão de {regras.SUBDIVISAO_DE[u]}"
-                                                       if u in regras.SUBDIVISAO_DE else None))
-            for u in regras.UNIDADES_REGISTRO])
+            discord.SelectOption(label=u) for u in regras.UNIDADES_REGISTRO])
         sp.callback = self._p
         su.callback = self._u
         self.add_item(sp)
@@ -397,6 +397,10 @@ async def advertencia(i: discord.Interaction, pessoa: discord.Member, nivel: app
         return await i.followup.send("❌ Não achei essa pessoa na planilha (apelido precisa ser `ID | Nome`).",
                                      ephemeral=True)
     await asyncio.to_thread(bot.planilha.log_advertencia, id_, nome, nivel.value, motivo, i.user.display_name)
+    ch_adv = canal(config.CH_ADVERTENCIAS)
+    if ch_adv:
+        await ch_adv.send(f"- Nome: {nome}\n- ID: {id_}\n- Advertência: {nivel.value}\n- Motivo: {motivo}\n"
+                          f"- Aplicada por: {i.user.mention}", allowed_mentions=discord.AllowedMentions.none())
     if nivel.value == "Verbal":
         return await i.followup.send(f"✅ Advertência verbal registrada para {nome}.", ephemeral=True)
     if nivel.value in ("P1", "P2"):
@@ -668,13 +672,14 @@ async def _checar_promocao(id_):
     if nova is None:
         return linha, info, None, "Essa pessoa já está na patente mais alta."
     if not all(info["cursos"][:regras.CURSOS_BASICOS]):
-        return linha, info, nova, "Ainda não tem os 4 cursos básicos (A.B, A.C, M.D e P.N) marcados na planilha."
+        return linha, info, nova, "Essa pessoa não possui cursos básicos (A.B, A.C, M.D e P.N)."
     return linha, info, nova, None
 
 
 @bot.tree.command(name="promocao", description="Pede a promoção de um policial para a patente seguinte")
-@app_commands.describe(pessoa="Quem será promovido", motivo="Por que merece a promoção")
-async def promocao(i: discord.Interaction, pessoa: discord.Member, motivo: str):
+@app_commands.describe(pessoa="Quem será promovido", autorizado_por="Quem autorizou a promoção",
+                       motivo="Por que merece a promoção")
+async def promocao(i: discord.Interaction, pessoa: discord.Member, autorizado_por: discord.Member, motivo: str):
     if not await pode_pedir_promocao(i.user):
         return await i.response.send_message("Só comandantes, RH e Alto Comando pedem promoção.", ephemeral=True)
     await i.response.defer(ephemeral=True)
@@ -697,6 +702,7 @@ async def promocao(i: discord.Interaction, pessoa: discord.Member, motivo: str):
     emb.add_field(name="Para", value=nova)
     emb.add_field(name="Motivo", value=motivo, inline=False)
     emb.add_field(name="Solicitante", value=i.user.mention)
+    emb.add_field(name="Autorizado por", value=autorizado_por.mention)
     emb.set_footer(text=f"promo:{pessoa.id}|sol:{i.user.id}")
     await ch.send(embed=emb, view=PromocaoView(), allowed_mentions=discord.AllowedMentions.none())
     await i.followup.send(f"✅ Pedido enviado: {info['nome']} de **{info['patente']}** para **{nova}**. "
@@ -743,7 +749,14 @@ class PromocaoView(discord.ui.View):
             sol = emb.footer.text.split("sol:")[1] if "sol:" in emb.footer.text else "?"
             sol_m = i.guild.get_member(int(sol)) if sol.isdigit() else None
             await asyncio.to_thread(bot.planilha.log_promocao, c["ID"], c["Nome"], c["Unidade"], c["De"], nova,
-                                    c["Motivo"], sol_m.display_name if sol_m else sol, i.user.display_name)
+                                    c["Motivo"] + (f" (autorizado por {c['Autorizado por']})" if c.get("Autorizado por") else ""),
+                                    sol_m.display_name if sol_m else sol, i.user.display_name)
+            ch_promo = canal(config.CH_PROMOCOES)
+            if ch_promo:
+                await ch_promo.send(f"**PROMOÇÃO - {datetime.now(BR):%d/%m/%Y}**\n"
+                                    f"{c['De'].upper()} ➜ {nova.upper()}\n{c['ID']} | {c['Nome']} ({c['Unidade']})\n"
+                                    f"Autorizado por: {c.get('Autorizado por', '-')} · Aprovado por: {i.user.mention}",
+                                    allowed_mentions=discord.AllowedMentions.none())
             emb.color = discord.Color.green()
             emb.add_field(name="Resultado", value=f"✅ Aprovado por {i.user.mention} (linha {nova_linha})", inline=False)
             if avisos:
@@ -768,14 +781,17 @@ class PromocaoView(discord.ui.View):
 # =====================================================================
 # /apreensao (foto obrigatoria) e ranking semanal por unidade
 # =====================================================================
-@bot.tree.command(name="apreensao", description="Registra uma apreensão (foto obrigatória)")
-@app_commands.describe(foto="Print/foto da apreensão", descricao="O que foi apreendido",
-                       oficial2="Outro oficial que participou", oficial3="Outro oficial", oficial4="Outro oficial")
-async def apreensao(i: discord.Interaction, foto: discord.Attachment, descricao: str,
+@bot.tree.command(name="apreensao", description="Registra um boletim de apreensão (foto obrigatória)")
+@app_commands.describe(foto="Print da apreensão (obrigatório)", infrator="Nome do infrator", rg="RG do infrator",
+                       crimes="Crimes / artigos", pena="Pena aplicada", multa="Multa aplicada",
+                       atenuantes="Atenuantes (se houver)", oficial2="Outro oficial que participou",
+                       oficial3="Outro oficial", oficial4="Outro oficial")
+async def apreensao(i: discord.Interaction, foto: discord.Attachment, infrator: str, rg: str, crimes: str,
+                    pena: str, multa: str, atenuantes: Optional[str] = None,
                     oficial2: Optional[discord.Member] = None, oficial3: Optional[discord.Member] = None,
                     oficial4: Optional[discord.Member] = None):
     if not (getattr(foto, "content_type", "") or "").startswith("image/"):
-        return await i.response.send_message("❌ A prova precisa ser uma **imagem**.", ephemeral=True)
+        return await i.response.send_message("❌ A prova precisa ser uma **imagem** (print da apreensão).", ephemeral=True)
     await i.response.defer(ephemeral=True)
     pessoas, vistos, oficiais, avisos = [i.user, oficial2, oficial3, oficial4], set(), [], []
     for m in pessoas:
@@ -791,14 +807,18 @@ async def apreensao(i: discord.Interaction, foto: discord.Attachment, descricao:
             continue
         info = await asyncio.to_thread(bot.planilha.ler_linha, linha)
         oficiais.append((id_, info["nome"], regras.unidade_base(info["unidade"])))
+    boletim = (f"**BOLETIM DE OCORRÊNCIA - APREENSÃO**\n"
+               f"**Infrator:** {infrator}\n**RG:** {rg}\n"
+               f"**Oficiais:** " + ", ".join(f"{id_} | {n} ({u})" for id_, n, u in oficiais) + "\n"
+               f"**Crimes:** {crimes}\n**Atenuantes:** {atenuantes or 'Nenhum'}\n"
+               f"**Pena:** {pena}\n**Multa:** {multa}")
     prova = foto.url
     ch = canal(config.CH_APREENSOES)
     if ch:
-        nomes = ", ".join(f"{n} ({u})" for _, n, u in oficiais)
-        msg = await ch.send(f"**Apreensão** - {descricao}\nOficiais: {nomes}", file=await foto.to_file(),
-                            allowed_mentions=discord.AllowedMentions.none())
+        msg = await ch.send(boletim[:1900], file=await foto.to_file(), allowed_mentions=discord.AllowedMentions.none())
         prova = msg.jump_url
-    proto = await asyncio.to_thread(bot.planilha.registrar_apreensao, oficiais, descricao, prova,
+    resumo = f"{infrator} (RG {rg}) - {crimes}"
+    proto = await asyncio.to_thread(bot.planilha.registrar_apreensao, oficiais, resumo, prova,
                                     i.user.display_name, datetime.now(timezone.utc).isoformat())
     await i.followup.send(f"✅ Apreensão #{proto} registrada para {len(oficiais)} oficial(is)."
                           + ("\n⚠️ " + "\n⚠️ ".join(avisos) if avisos else ""), ephemeral=True,
@@ -824,6 +844,8 @@ async def texto_ranking(inicio, fim):
 @app_commands.choices(semana=[app_commands.Choice(name="atual", value="atual"),
                               app_commands.Choice(name="anterior", value="anterior")])
 async def ranking_apreensoes(i: discord.Interaction, semana: Optional[app_commands.Choice[str]] = None):
+    if not await bot.pode_aprovar(i.user, "todas"):
+        return await i.response.send_message("O ranking é só para RH / Alto Comando.", ephemeral=True)
     await i.response.defer()
     ini, fim = regras.semana_de(datetime.now(BR))
     if semana and semana.value == "anterior":
@@ -850,12 +872,19 @@ async def ranking_semanal():
 # =====================================================================
 # instalacao manual do painel de registro (so quando voce quiser)
 # =====================================================================
+REGRAS_REGISTRO = """**📋 Registro - Polícia Militar Hype**
+Clique em **Registrar-se** e preencha:
+• **Nome e sobrenome** com as iniciais maiúsculas, igual ao da cidade (ex.: `Lucas Alves`). Sem números, apelidos ou símbolos.
+• **ID** (passaporte) só com números. Cada ID só pode ser registrado uma vez.
+• Depois escolha a **patente** e a **unidade**.
+Seu pedido vai para o RH / Alto Comando. Quando aprovado, você recebe os cargos e o apelido `ID | Nome` automaticamente."""
+
+
 @bot.tree.command(name="painel_registro", description="Posta o botão de registro neste canal (Alto Comando / RH)")
 async def painel_registro(i: discord.Interaction):
     if not await bot.pode_aprovar(i.user, "todas"):
         return await i.response.send_message("Sem permissão.", ephemeral=True)
-    await i.channel.send("**Registro de novos policiais**\nClique no botão e preencha seus dados.",
-                         view=RegistroView())
+    await i.channel.send(REGRAS_REGISTRO, view=RegistroView())
     await i.response.send_message("Painel postado.", ephemeral=True)
 
 

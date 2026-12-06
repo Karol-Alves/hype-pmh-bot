@@ -205,13 +205,20 @@ class TestRegistro(Base):
         self.assertEqual([c for c in self.plan.chamadas if c[0] == "inserir"], [])
         self.assertIn("já existe", i.followup.send.call_args.args[0])
 
-    async def test_aprovar_gat_da_cargo_da_unidade_mae(self):
+    async def test_aprovar_gat_da_cargo_gat(self):
         g = self.g
+        g.roles.append(role("🚁 GAT")); g.roles.append(role("Comando - GAT"))
         alvo = membro(901); g.members[901] = alvo
-        msg = self.pedido(); msg.embeds[0].fields[3].value = "COTH"
+        msg = self.pedido(); msg.embeds[0].fields[3].value = "GAT"
         i = inter(self.admin, g); i.message = msg
         await main.AprovacaoView().aprovar(i, None)
-        self.assertIn("TOR", [r.name for r in alvo.add_roles.call_args.args])
+        nomes = [r.name for r in alvo.add_roles.call_args.args]
+        self.assertIn("🚁 GAT", nomes)
+        self.assertNotIn("RPM", nomes)
+        self.assertNotIn("Comando - GAT", nomes)
+
+    def test_painel_sem_coth(self):
+        self.assertEqual(main.regras.UNIDADES_REGISTRO, ["RPM", "TOR", "GRR", "GAT"])
 
     async def test_recusar(self):
         i = inter(self.admin); i.message = self.pedido()
@@ -425,11 +432,11 @@ class TestAprovador(Base):
 class TestPromocao(Base):
     async def test_quem_pode_pedir(self):
         i = inter(self.comum, self.g)
-        await main.promocao(i, membro(5, "5 | Edu Eps"), "mérito")
+        await main.promocao(i, membro(5, "5 | Edu Eps"), membro(900), "mérito")
         self.assertIn("Só comandantes", i.response.send_message.call_args.args[0])
         cmt = membro(902, "3 | Cmt Gat", [role("Comando - GAT")])
         i = inter(cmt, self.g)
-        await main.promocao(i, membro(5, "5 | Edu Eps"), "mérito")
+        await main.promocao(i, membro(5, "5 | Edu Eps"), membro(900), "mérito")
         emb = self.c_aprov.send.call_args.kwargs["embed"]
         c = {f.name: f.value for f in emb.fields}
         self.assertEqual((c["De"], c["Para"]), ("Soldado", "Cabo"))
@@ -437,13 +444,13 @@ class TestPromocao(Base):
     async def test_sem_cursos_basicos(self):
         self.plan.linha_info["cursos"] = [True, True, False, True, True, True]
         i = inter(self.admin, self.g)
-        await main.promocao(i, membro(5, "5 | Edu Eps"), "mérito")
-        self.assertIn("4 cursos básicos", i.followup.send.call_args.args[0])
+        await main.promocao(i, membro(5, "5 | Edu Eps"), membro(900), "mérito")
+        self.assertIn("não possui cursos básicos", i.followup.send.call_args.args[0])
         self.assertEqual(self.c_aprov.send.await_count, 0)
 
     async def test_aprovar_troca_planilha_e_cargo(self):
         alvo = membro(5, "5 | Edu Eps"); self.g.members[5] = alvo
-        await main.promocao(inter(self.admin, self.g), alvo, "mérito")
+        await main.promocao(inter(self.admin, self.g), alvo, membro(900), "mérito")
         msg = NS(id=900, embeds=[self.c_aprov.send.call_args.kwargs["embed"]], edit=AsyncMock())
         i = inter(self.comum, self.g); i.message = msg
         await main.PromocaoView().aprovar(i, None)
@@ -458,7 +465,7 @@ class TestPromocao(Base):
 
     async def test_planilha_mudou_desde_o_pedido(self):
         alvo = membro(5, "5 | Edu Eps"); self.g.members[5] = alvo
-        await main.promocao(inter(self.admin, self.g), alvo, "mérito")
+        await main.promocao(inter(self.admin, self.g), alvo, membro(900), "mérito")
         msg = NS(id=901, embeds=[self.c_aprov.send.call_args.kwargs["embed"]], edit=AsyncMock())
         self.plan.linha_info["patente"] = "Cabo"                    # alguem ja promoveu na mao
         i = inter(self.admin, self.g); i.message = msg
@@ -473,13 +480,14 @@ class TestApreensao(Base):
 
     async def test_exige_imagem(self):
         i = inter(self.comum, self.g)
-        await main.apreensao(i, self.foto("application/pdf"), "armas")
+        await main.apreensao(i, self.foto("application/pdf"), "Fulano", "123", "art. 33", "10 meses", "R$ 5000")
         self.assertIn("imagem", i.response.send_message.call_args.args[0])
 
     async def test_credito_para_todos_os_citados(self):
         self.comum.nick = "5 | Edu Eps"
         i = inter(self.comum, self.g)
-        await main.apreensao(i, self.foto(), "armas", oficial2=membro(8, "99 | Fora Dela"))
+        await main.apreensao(i, self.foto(), "Fulano", "123", "art. 33", "10 meses", "R$ 5000",
+                             oficial2=membro(8, "99 | Fora Dela"))
         reg = [c for c in self.plan.chamadas if c[0] == "apreensao"][0]
         self.assertEqual(reg[1], [("5", "Edu Eps", "RPM")])
         self.assertEqual(reg[2], "https://cdn/x.png")
@@ -489,6 +497,9 @@ class TestApreensao(Base):
         self.plan.regs_apreensao = [{"protocolo": "1", "id": "5", "nome": "Edu", "unidade": "RPM"},
                                     {"protocolo": "2", "id": "8", "nome": "Gil", "unidade": "TOR"}]
         i = inter(self.comum, self.g)
+        await main.ranking_apreensoes(i, None)
+        self.assertIn("só para RH", i.response.send_message.call_args.args[0])
+        i = inter(self.admin, self.g)
         await main.ranking_apreensoes(i, None)
         txt = i.followup.send.call_args.args[0]
         self.assertIn("__RPM__", txt); self.assertIn("__TOR__", txt); self.assertIn("1. Edu (5) - 1", txt)
