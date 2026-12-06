@@ -28,6 +28,10 @@ class FakePlan:
         self.extra = {}
         self.bans = []
         self.ausentes = []
+        self.aus = {}
+        self.regs_apreensao = []
+        self.linha_info = {"id": "5", "nome": "Edu Eps", "patente": "Soldado", "patente_txt": "︿ | Soldado ",
+                           "unidade": "RPM", "cursos": [True] * 4 + [False, False], "status": "ATIVO"}
 
     def _r(self, nome, *a):
         self.chamadas.append((nome,) + a)
@@ -51,6 +55,20 @@ class FakePlan:
     def ausencias_vencidas(self): return self.ausentes_vencidas if hasattr(self, "ausentes_vencidas") else []
     def encerrar_ausencia(self, l): self._r("encerrar", l)
     def ids_da_planilha(self): return ["5", "77"]
+    # ausencia com avaliacao
+    def ausencia(self, proto): return self.aus.get(str(proto), (None, None))
+    def set_status_ausencia(self, l, st, quem=None): self._r("status_aus", l, st)
+    def pedidos_ausencia_vencidos(self): return getattr(self, "pend_vencidos", [])
+    # promocao
+    def ler_linha(self, l): return dict(self.linha_info)
+    def promover(self, l, nova): self._r("promover", l, nova); return 21
+    def log_promocao(self, *a): self._r("log_promo", *a)
+    # aprovadores
+    def adicionar_aprovador(self, f, uid, quem): self._r("add_aprov", f, uid); return True
+    def remover_aprovador(self, f, uid): self._r("rem_aprov", f, uid); return 1
+    # apreensoes
+    def registrar_apreensao(self, oficiais, desc, prova, quem, quando): self._r("apreensao", oficiais, prova); return 3
+    def apreensoes_entre(self, a, b): return self.regs_apreensao
 
 
 def role(nome): return NS(name=nome)
@@ -58,13 +76,14 @@ def role(nome): return NS(name=nome)
 
 def membro(id_=1, nick=None, roles=()):
     return NS(id=id_, nick=nick, display_name=nick or f"user{id_}", mention=f"<@{id_}>",
-              roles=list(roles), add_roles=AsyncMock(), edit=AsyncMock())
+              roles=list(roles), add_roles=AsyncMock(), remove_roles=AsyncMock(), edit=AsyncMock())
 
 
 def guild():
     g = MagicMock()
     g.ban, g.kick, g.unban = AsyncMock(), AsyncMock(), AsyncMock()
-    g.roles = [role("Polícia"), role("︿ | Cabo"), role("RPM"), role("TOR"), role("Direção Hospital")]
+    g.roles = [role("Polícia"), role("︽ | Cabo"), role("︿ | Soldado"), role("RPM"), role("TOR"),
+               role("Direção Hospital")]
     g.members = {}
     g.get_member = lambda i: g.members.get(i)
     g.fetch_member = AsyncMock()
@@ -115,7 +134,7 @@ class TestPermissao(Base):
         self.assertTrue(await main.bot.pode_aprovar(membro(902), "exoneracao"))
 
     def test_achar_cargo(self):
-        self.assertEqual(main.achar_cargo(self.g, "Cabo").name, "︿ | Cabo")
+        self.assertEqual(main.achar_cargo(self.g, "Cabo").name, "︽ | Cabo")
         self.assertEqual(main.achar_cargo(self.g, "Polícia").name, "Polícia")
         self.assertIsNone(main.achar_cargo(self.g, "Coronel"))
 
@@ -176,7 +195,7 @@ class TestRegistro(Base):
         self.assertIn(("inserir", "40", "Lucas Alves", "Cabo", "RPM"), self.plan.chamadas)
         alvo.edit.assert_awaited_with(nick="40 | Lucas Alves", reason="Registro aprovado")
         nomes = sorted(r.name for r in alvo.add_roles.call_args.args)
-        self.assertEqual(nomes, ["Polícia", "RPM", "︿ | Cabo"])
+        self.assertEqual(nomes, ["Polícia", "RPM", "︽ | Cabo"])
         i.message.edit.assert_awaited()
 
     async def test_aprovar_id_duplicado_nao_insere(self):
@@ -301,11 +320,46 @@ class TestAdvertencia(Base):
 
 
 class TestAusenciaERotinas(Base):
-    async def test_ausencia(self):
+    async def test_ausencia_vira_pedido_sem_mexer_na_planilha(self):
         i = inter(self.comum, self.g); self.comum.nick = "5 | Edu Eps"
         await main.ausencia(i, "7 D", "viagem")
-        self.assertIn(("status", 13, "AUSENTE"), self.plan.chamadas)
-        self.assertIn("#7", self.c_aus.send.call_args.args[0])
+        self.assertFalse(any(c[0] == "status" for c in self.plan.chamadas))   # so vale depois do RH
+        emb = self.c_aus.send.call_args.kwargs["embed"]
+        self.assertEqual(emb.title, "Pedido de ausência #7")
+        self.assertTrue(emb.footer.text.startswith("aus:7|"))
+        self.assertIsInstance(self.c_aus.send.call_args.kwargs["view"], main.AusenciaView)
+        self.assertIn("RH vai avaliar", i.followup.send.call_args.args[0])
+
+    def msg_aus(self, proto="7"):
+        emb = main.discord.Embed(title=f"Pedido de ausência #{proto}")
+        emb.set_footer(f"aus:{proto}|uid:901")
+        return NS(id=800, embeds=[emb], edit=AsyncMock())
+
+    async def test_rh_valida_e_planilha_fica_ausencia(self):
+        futuro = (main.datetime.now(main.timezone.utc) + main.timedelta(days=3)).isoformat()
+        self.plan.aus = {"7": (4, {"id": "5", "nome": "Edu", "ate": futuro, "status": "PENDENTE"})}
+        i = inter(self.comum, self.g); i.message = self.msg_aus()
+        await main.AusenciaView().validar(i, None)
+        self.assertEqual(self.plan.chamadas, [])                               # policial comum nao avalia
+        i = inter(self.admin, self.g); i.message = self.msg_aus()
+        await main.AusenciaView().validar(i, None)
+        self.assertIn(("status", 13, "AUSÊNCIA"), self.plan.chamadas)
+        self.assertIn(("status_aus", 4, "ATIVA"), self.plan.chamadas)
+        i.message.edit.assert_awaited()
+
+    async def test_rh_recusa_nao_mexe_na_planilha(self):
+        futuro = (main.datetime.now(main.timezone.utc) + main.timedelta(days=3)).isoformat()
+        self.plan.aus = {"7": (4, {"id": "5", "nome": "Edu", "ate": futuro, "status": "PENDENTE"})}
+        i = inter(self.admin, self.g); i.message = self.msg_aus()
+        await main.AusenciaView().recusar(i, None)
+        self.assertEqual(self.plan.chamadas, [("status_aus", 4, "RECUSADA")])
+
+    async def test_ja_avaliada_nao_repete(self):
+        self.plan.aus = {"7": (4, {"id": "5", "nome": "Edu", "ate": "2099-01-01T00:00:00+00:00", "status": "ATIVA"})}
+        i = inter(self.admin, self.g); i.message = self.msg_aus()
+        await main.AusenciaView().validar(i, None)
+        self.assertEqual(self.plan.chamadas, [])
+        self.assertIn("não está mais pendente", i.followup.send.call_args.args[0])
 
     async def test_ausencia_invalida_e_duplicada(self):
         i = inter(self.comum, self.g); self.comum.nick = "5 | Edu Eps"
@@ -316,11 +370,13 @@ class TestAusenciaERotinas(Base):
         await main.ausencia(i, "7 D", "viagem")
         self.assertIn("já tem", i.followup.send.call_args.args[0])
 
-    async def test_fim_da_ausencia_volta_ativo(self):
+    async def test_fim_da_ausencia_volta_ativo_e_pedido_expira(self):
         self.plan.ausentes_vencidas = [(2, "1", "5")]
+        self.plan.pend_vencidos = [(3, "2", "6")]
         await main.encerrar_ausencias.coro()
         self.assertIn(("status", 13, "ATIVO"), self.plan.chamadas)
         self.assertIn(("encerrar", 2), self.plan.chamadas)
+        self.assertIn(("status_aus", 3, "EXPIRADA"), self.plan.chamadas)
 
     async def test_desbanimento(self):
         self.plan.bans = [(2, 111), (3, 222)]
@@ -335,6 +391,107 @@ class TestAusenciaERotinas(Base):
         await main.conferencia_diaria.coro()
         txt = self.c_aprov.send.call_args.args[0]
         self.assertIn("(9)", txt); self.assertIn("77", txt); self.assertIn("<@3>", txt)
+
+
+class TestCanalPorNome(Base):
+    def test_nome_com_emoji_e_acento(self):
+        aprov = NS(name="📋・aprovações-bot", id=50); logs = NS(name="logs-gerais", id=51)
+        self.g.text_channels = [logs, aprov]
+        self.assertIs(main.canal("aprovacoes-bot"), aprov)
+        self.assertIs(main.canal("aprovações"), aprov)
+        self.assertIsNone(main.canal("nao-existe"))
+        self.assertIs(main.canal(11), self.c_aprov)
+        self.assertIsNone(main.canal(None))
+
+
+class TestAprovador(Base):
+    def ch(self, v): return NS(value=v)
+
+    async def test_so_cargo_mexe(self):
+        self.plan.extra = {"todas": {901}}           # nem quem esta na lista extra pode mexer na lista
+        i = inter(self.comum, self.g)
+        await main.aprovador(i, self.ch("adicionar"), self.ch("registro"), membro(5))
+        self.assertIn("Só quem tem cargo", i.response.send_message.call_args.args[0])
+        self.assertEqual(self.plan.chamadas, [])
+
+    async def test_adicionar_remover(self):
+        i = inter(self.admin, self.g)
+        await main.aprovador(i, self.ch("adicionar"), self.ch("promocao"), membro(5))
+        self.assertIn(("add_aprov", "promocao", 5), self.plan.chamadas)
+        await main.aprovador(inter(self.admin, self.g), self.ch("remover"), self.ch("promocao"), membro(5))
+        self.assertIn(("rem_aprov", "promocao", 5), self.plan.chamadas)
+
+
+class TestPromocao(Base):
+    async def test_quem_pode_pedir(self):
+        i = inter(self.comum, self.g)
+        await main.promocao(i, membro(5, "5 | Edu Eps"), "mérito")
+        self.assertIn("Só comandantes", i.response.send_message.call_args.args[0])
+        cmt = membro(902, "3 | Cmt Gat", [role("Comando - GAT")])
+        i = inter(cmt, self.g)
+        await main.promocao(i, membro(5, "5 | Edu Eps"), "mérito")
+        emb = self.c_aprov.send.call_args.kwargs["embed"]
+        c = {f.name: f.value for f in emb.fields}
+        self.assertEqual((c["De"], c["Para"]), ("Soldado", "Cabo"))
+
+    async def test_sem_cursos_basicos(self):
+        self.plan.linha_info["cursos"] = [True, True, False, True, True, True]
+        i = inter(self.admin, self.g)
+        await main.promocao(i, membro(5, "5 | Edu Eps"), "mérito")
+        self.assertIn("4 cursos básicos", i.followup.send.call_args.args[0])
+        self.assertEqual(self.c_aprov.send.await_count, 0)
+
+    async def test_aprovar_troca_planilha_e_cargo(self):
+        alvo = membro(5, "5 | Edu Eps"); self.g.members[5] = alvo
+        await main.promocao(inter(self.admin, self.g), alvo, "mérito")
+        msg = NS(id=900, embeds=[self.c_aprov.send.call_args.kwargs["embed"]], edit=AsyncMock())
+        i = inter(self.comum, self.g); i.message = msg
+        await main.PromocaoView().aprovar(i, None)
+        self.assertFalse(any(c[0] == "promover" for c in self.plan.chamadas))
+        i = inter(self.admin, self.g); i.message = msg
+        await main.PromocaoView().aprovar(i, None)
+        self.assertIn(("promover", 13, "Cabo"), self.plan.chamadas)
+        self.assertEqual(alvo.remove_roles.call_args.args[0].name, "︿ | Soldado")
+        self.assertEqual(alvo.add_roles.call_args.args[0].name, "︽ | Cabo")
+        log = [c for c in self.plan.chamadas if c[0] == "log_promo"][0]
+        self.assertEqual(log[-1], "1 | Admin Um")                 # quem aprovou fica registrado
+
+    async def test_planilha_mudou_desde_o_pedido(self):
+        alvo = membro(5, "5 | Edu Eps"); self.g.members[5] = alvo
+        await main.promocao(inter(self.admin, self.g), alvo, "mérito")
+        msg = NS(id=901, embeds=[self.c_aprov.send.call_args.kwargs["embed"]], edit=AsyncMock())
+        self.plan.linha_info["patente"] = "Cabo"                    # alguem ja promoveu na mao
+        i = inter(self.admin, self.g); i.message = msg
+        await main.PromocaoView().aprovar(i, None)
+        self.assertFalse(any(c[0] == "promover" for c in self.plan.chamadas))
+        self.assertIn("planilha mudou", i.followup.send.call_args.args[0])
+
+
+class TestApreensao(Base):
+    def foto(self, tipo="image/png"):
+        return NS(content_type=tipo, url="https://cdn/x.png", to_file=AsyncMock(return_value="arquivo"))
+
+    async def test_exige_imagem(self):
+        i = inter(self.comum, self.g)
+        await main.apreensao(i, self.foto("application/pdf"), "armas")
+        self.assertIn("imagem", i.response.send_message.call_args.args[0])
+
+    async def test_credito_para_todos_os_citados(self):
+        self.comum.nick = "5 | Edu Eps"
+        i = inter(self.comum, self.g)
+        await main.apreensao(i, self.foto(), "armas", oficial2=membro(8, "99 | Fora Dela"))
+        reg = [c for c in self.plan.chamadas if c[0] == "apreensao"][0]
+        self.assertEqual(reg[1], [("5", "Edu Eps", "RPM")])
+        self.assertEqual(reg[2], "https://cdn/x.png")
+        self.assertIn("ficou sem crédito", i.followup.send.call_args.args[0])
+
+    async def test_ranking(self):
+        self.plan.regs_apreensao = [{"protocolo": "1", "id": "5", "nome": "Edu", "unidade": "RPM"},
+                                    {"protocolo": "2", "id": "8", "nome": "Gil", "unidade": "TOR"}]
+        i = inter(self.comum, self.g)
+        await main.ranking_apreensoes(i, None)
+        txt = i.followup.send.call_args.args[0]
+        self.assertIn("__RPM__", txt); self.assertIn("__TOR__", txt); self.assertIn("1. Edu (5) - 1", txt)
 
 
 if __name__ == "__main__":

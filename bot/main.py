@@ -1,9 +1,10 @@
-"""Bot da Policia Militar Hype - fase 1: registro (com aprovacao) e /exoneracao."""
+"""Bot da Policia Militar Hype: registro, exoneracao, advertencia, ausencia, promocao e apreensoes."""
 import asyncio
 import logging
 import re
 import time
-from datetime import datetime, timezone
+import unicodedata
+from datetime import datetime, time as dtime, timedelta, timezone
 from typing import Optional
 
 import discord
@@ -11,7 +12,7 @@ from discord import app_commands
 from discord.ext import tasks
 
 from . import config, regras
-from .planilha import Planilha
+from .planilha import BR, STATUS_ATIVO, STATUS_AUSENCIA, Planilha
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("hype")
@@ -33,12 +34,20 @@ class HypeBot(discord.Client):
         self.add_view(RegistroView())
         self.add_view(AprovacaoView())
         self.add_view(ExoneracaoP3View())
+        self.add_view(AusenciaView())
+        self.add_view(PromocaoView())
+        if config.email_robo():
+            try:
+                await asyncio.to_thread(self.planilha.proteger_config, config.email_robo())
+            except Exception:  # noqa
+                log.exception("nao consegui proteger a aba Bot_Config")
         guild = discord.Object(id=config.GUILD_ID)
         self.tree.copy_global_to(guild=guild)
         await self.tree.sync(guild=guild)
         desbanir_vencidos.start()
         encerrar_ausencias.start()
         conferencia_diaria.start()
+        ranking_semanal.start()
 
     async def on_ready(self):
         log.info("Conectado como %s", self.user)
@@ -51,16 +60,45 @@ class HypeBot(discord.Client):
             self._cache_aprov = (time.time(), dados)
         return dados
 
-    async def pode_aprovar(self, membro: discord.Member, funcao: str) -> bool:
+    @staticmethod
+    def cargo_aprovador(membro) -> bool:
+        """Tem cargo de Alto Comando / RH (sem contar a lista extra da Bot_Config)."""
         for r in membro.roles:
             limpo = re.sub(r"\s+", " ", re.sub(r"[^\w\s]", "", r.name.lower())).strip()
             if any(limpo == n or limpo.endswith(" " + n) for n in config.APPROVER_ROLE_NAMES):
                 return True
+        return False
+
+    async def pode_aprovar(self, membro: discord.Member, funcao: str) -> bool:
+        if self.cargo_aprovador(membro):
+            return True
         extra = await self.aprovadores_extra()
         return membro.id in extra.get(funcao, set()) | extra.get("todas", set())
 
 
 bot = HypeBot()
+
+
+def _limpo(nome):
+    t = unicodedata.normalize("NFKD", str(nome).lower()).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]", "", t)
+
+
+def canal(ref):
+    """Canal pelo ID ou pelo nome (ignora emojis, acentos e separadores: '📋・aprovações' casa com 'aprovacoes')."""
+    if ref is None:
+        return None
+    if isinstance(ref, int):
+        return bot.get_channel(ref)
+    alvo = _limpo(ref)
+    canais = getattr(bot.get_guild(config.GUILD_ID), "text_channels", None) or []
+    for c in canais:
+        if _limpo(c.name) == alvo:
+            return c
+    for c in canais:
+        if alvo and alvo in _limpo(c.name):
+            return c
+    return None
 
 
 def achar_cargo(guild: discord.Guild, nome: str) -> Optional[discord.Role]:
@@ -138,8 +176,8 @@ class EscolhaView(discord.ui.View):
     async def enviar(self, i: discord.Interaction, _):
         if not self.patente or not self.unidade:
             return await i.response.send_message("Escolha a patente e a unidade primeiro.", ephemeral=True)
-        canal = bot.get_channel(config.CH_APROVACAO)
-        if canal is None:
+        ch = canal(config.CH_APROVACAO)
+        if ch is None:
             return await i.response.send_message("❌ Canal de aprovação não configurado.", ephemeral=True)
         emb = discord.Embed(title="Pedido de registro", color=discord.Color.blurple(),
                             timestamp=datetime.now(timezone.utc))
@@ -149,7 +187,7 @@ class EscolhaView(discord.ui.View):
         emb.add_field(name="Unidade", value=self.unidade)
         emb.add_field(name="Usuário", value=f"<@{self.user_id}>")
         emb.set_footer(text=f"uid:{self.user_id}")
-        await canal.send(embed=emb, view=AprovacaoView(),
+        await ch.send(embed=emb, view=AprovacaoView(),
                          allowed_mentions=discord.AllowedMentions.none())
         await i.response.edit_message(content="✅ Pedido enviado! Aguarde a aprovação do RH / Alto Comando.",
                                       view=None)
@@ -257,9 +295,9 @@ async def executar_exoneracao(guild, pessoa, nome, id_, linha, motivo, quem, tem
                             f"BL {rot}" if tem_bl else "")
     if linha:
         await asyncio.to_thread(bot.planilha.remover, linha)
-    canal = bot.get_channel(config.CH_EXONERACOES)
-    if canal:
-        await canal.send(f"- Nome: {nome}\n- ID: {id_ or '?'}\n- Motivo: {motivo}",
+    ch = canal(config.CH_EXONERACOES)
+    if ch:
+        await ch.send(f"- Nome: {nome}\n- ID: {id_ or '?'}\n- Motivo: {motivo}",
                          allowed_mentions=discord.AllowedMentions.none())
     try:
         if tem_bl:
@@ -369,8 +407,8 @@ async def advertencia(i: discord.Interaction, pessoa: discord.Member, nivel: app
         await asyncio.to_thread(bot.planilha.marcar_punicao, linha, n)
         return await i.followup.send(f"✅ {nivel.value} marcada na planilha para {nome}.", ephemeral=True)
     # P3: so gera pedido, nunca exonera sozinho
-    canal = bot.get_channel(config.CH_APROVACAO)
-    if canal is None:
+    ch = canal(config.CH_APROVACAO)
+    if ch is None:
         return await i.followup.send("❌ Canal de aprovação não configurado.", ephemeral=True)
     emb = discord.Embed(title="Pedido de exoneração (P3)", color=discord.Color.orange())
     emb.add_field(name="Pessoa", value=f"<@{pessoa.id}>")
@@ -381,7 +419,7 @@ async def advertencia(i: discord.Interaction, pessoa: discord.Member, nivel: app
     emb.add_field(name="Duração", value=duracao.strip() if tem_bl else "-")
     emb.add_field(name="Solicitante", value=i.user.mention)
     emb.set_footer(text=f"uid:{pessoa.id}")
-    await canal.send(embed=emb, view=ExoneracaoP3View(), allowed_mentions=discord.AllowedMentions.none())
+    await ch.send(embed=emb, view=ExoneracaoP3View(), allowed_mentions=discord.AllowedMentions.none())
     await i.followup.send("✅ P3 registrada. Pedido de exoneração enviado para aprovação humana.", ephemeral=True)
 
 
@@ -432,9 +470,13 @@ class ExoneracaoP3View(discord.ui.View):
 
 
 # =====================================================================
-# /ausencia (substitui o Hype Police APP)
+# /ausencia: qualquer policial envia; o RH / Alto Comando valida antes de valer na planilha
 # =====================================================================
-@bot.tree.command(name="ausencia", description="Registra sua ausência (você fica como AUSENTE na planilha)")
+def _canal_ausencias():
+    return canal(config.CH_AUSENCIAS or config.CH_APROVACAO)
+
+
+@bot.tree.command(name="ausencia", description="Envia um pedido de ausência (o RH avalia antes de valer na planilha)")
 @app_commands.describe(tempo="Por quanto tempo (ex.: 7 D ou 1 M)", motivo="Motivo da ausência")
 async def ausencia(i: discord.Interaction, tempo: str, motivo: str):
     td, rot = regras.parse_duracao(tempo)
@@ -449,30 +491,90 @@ async def ausencia(i: discord.Interaction, tempo: str, motivo: str):
     if not linha:
         return await i.followup.send("❌ Você não está na planilha. Fale com o RH.", ephemeral=True)
     if await asyncio.to_thread(bot.planilha.ausencia_ativa, id_):
-        return await i.followup.send("Você já tem uma ausência ativa.", ephemeral=True)
+        return await i.followup.send("Você já tem uma ausência ativa ou esperando avaliação.", ephemeral=True)
+    ch = _canal_ausencias()
+    if ch is None:
+        return await i.followup.send("❌ Canal de ausências não configurado. Avise o RH.", ephemeral=True)
     nome = apelido.split("|", 1)[1].strip()
     ate = datetime.now(timezone.utc) + td
     proto = await asyncio.to_thread(bot.planilha.nova_ausencia, id_, nome, ate.isoformat(), motivo)
-    await asyncio.to_thread(bot.planilha.set_status, linha, "AUSENTE")
-    canal = bot.get_channel(config.CH_AUSENCIAS)
-    if canal:
-        await canal.send(f"**Ausência #{proto}** - {i.user.mention}\nTempo: {rot} (até <t:{int(ate.timestamp())}:d>)\n"
-                         f"Motivo: {motivo}", allowed_mentions=discord.AllowedMentions.none())
-    await i.followup.send(f"✅ Ausência #{proto} registrada por {rot}. Você volta a ATIVO sozinho no fim do prazo.",
-                          ephemeral=True)
+    emb = discord.Embed(title=f"Pedido de ausência #{proto}", color=discord.Color.orange(),
+                        timestamp=datetime.now(timezone.utc))
+    emb.add_field(name="Policial", value=i.user.mention)
+    emb.add_field(name="ID", value=id_)
+    emb.add_field(name="Nome", value=nome)
+    emb.add_field(name="Tempo", value=f"{rot} (até <t:{int(ate.timestamp())}:d>)")
+    emb.add_field(name="Motivo", value=motivo, inline=False)
+    emb.set_footer(text=f"aus:{proto}|uid:{i.user.id}")
+    await ch.send(embed=emb, view=AusenciaView(), allowed_mentions=discord.AllowedMentions.none())
+    await i.followup.send(f"✅ Pedido de ausência #{proto} enviado ({rot}). O RH vai avaliar; "
+                          "só depois disso ele vale na planilha.", ephemeral=True)
+
+
+class AusenciaView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    async def _avaliar(self, i: discord.Interaction, valida: bool):
+        if not await bot.pode_aprovar(i.user, "ausencia"):
+            return await i.response.send_message("Só RH / Alto Comando avaliam ausências.", ephemeral=True)
+        if i.message.id in bot._em_andamento:
+            return await i.response.send_message("Já está sendo processado.", ephemeral=True)
+        bot._em_andamento.add(i.message.id)
+        try:
+            await i.response.defer()
+            emb = i.message.embeds[0]
+            proto = emb.footer.text.split("|")[0].split(":")[1]
+            linha_aba, aus = await asyncio.to_thread(bot.planilha.ausencia, proto)
+            if aus is None or aus["status"] != "PENDENTE":
+                return await i.followup.send(f"Esse pedido não está mais pendente ({aus and aus['status']}).",
+                                             ephemeral=True)
+            quem = i.user.display_name
+            if not valida:
+                await asyncio.to_thread(bot.planilha.set_status_ausencia, linha_aba, "RECUSADA", quem)
+                emb.color, txt = discord.Color.red(), f"❌ Recusada por {i.user.mention}"
+            elif datetime.fromisoformat(aus["ate"]) <= datetime.now(timezone.utc):
+                await asyncio.to_thread(bot.planilha.set_status_ausencia, linha_aba, "EXPIRADA", quem)
+                emb.color, txt = discord.Color.light_grey(), "⌛ O prazo já tinha acabado; nada mudou na planilha."
+            else:
+                linha = await asyncio.to_thread(bot.planilha.buscar_por_id, aus["id"])
+                if linha:
+                    await asyncio.to_thread(bot.planilha.set_status, linha, STATUS_AUSENCIA)
+                await asyncio.to_thread(bot.planilha.set_status_ausencia, linha_aba, "ATIVA", quem)
+                emb.color = discord.Color.green()
+                txt = f"✅ Validada por {i.user.mention}" + ("" if linha else " (⚠️ ID não achado na planilha)")
+            emb.add_field(name="Resultado", value=txt, inline=False)
+            await i.message.edit(embed=emb, view=None)
+        except Exception as e:  # noqa
+            log.exception("ausencia")
+            await i.followup.send(f"❌ Erro: `{e}`", ephemeral=True)
+        finally:
+            bot._em_andamento.discard(i.message.id)
+
+    @discord.ui.button(label="Validar", style=discord.ButtonStyle.success, custom_id="aus:validar")
+    async def validar(self, i: discord.Interaction, _):
+        await self._avaliar(i, True)
+
+    @discord.ui.button(label="Recusar", style=discord.ButtonStyle.danger, custom_id="aus:recusar")
+    async def recusar(self, i: discord.Interaction, _):
+        await self._avaliar(i, False)
 
 
 @tasks.loop(minutes=15)
 async def encerrar_ausencias():
     try:
+        ch = _canal_ausencias()
         for linha_aba, proto, id_ in await asyncio.to_thread(bot.planilha.ausencias_vencidas):
             linha = await asyncio.to_thread(bot.planilha.buscar_por_id, id_)
             if linha:
-                await asyncio.to_thread(bot.planilha.set_status, linha, "ATIVO")
+                await asyncio.to_thread(bot.planilha.set_status, linha, STATUS_ATIVO)
             await asyncio.to_thread(bot.planilha.encerrar_ausencia, linha_aba)
-            canal = bot.get_channel(config.CH_AUSENCIAS)
-            if canal:
-                await canal.send(f"Ausência #{proto} encerrada, ID {id_} voltou para ATIVO.")
+            if ch:
+                await ch.send(f"Ausência #{proto} encerrada, ID {id_} voltou para ATIVO.")
+        for linha_aba, proto, id_ in await asyncio.to_thread(bot.planilha.pedidos_ausencia_vencidos):
+            await asyncio.to_thread(bot.planilha.set_status_ausencia, linha_aba, "EXPIRADA")
+            if ch:
+                await ch.send(f"Pedido de ausência #{proto} (ID {id_}) expirou sem avaliação; nada mudou na planilha.")
     except Exception:  # noqa
         log.exception("erro ao encerrar ausencias")
 
@@ -496,15 +598,253 @@ async def conferencia_diaria():
         sem_id = [m.mention for k, m in no_discord.items() if k.startswith("sem-id")]
         if not (so_d or so_p or sem_id):
             return
-        canal = bot.get_channel(config.CH_CONFERENCIA or config.CH_APROVACAO)
-        if canal:
+        ch = canal(config.CH_CONFERENCIA or config.CH_APROVACAO)
+        if ch:
             txt = "**Conferência diária (cargo Polícia x planilha)**\n"
             if so_d: txt += "No Discord e fora da planilha: " + ", ".join(f"{no_discord[k].mention} ({k})" for k in so_d) + "\n"
             if so_p: txt += "Na planilha sem membro no Discord: " + ", ".join(so_p) + "\n"
             if sem_id: txt += "Apelido fora do padrão `ID | Nome`: " + ", ".join(sem_id)
-            await canal.send(txt[:1900], allowed_mentions=discord.AllowedMentions.none())
+            await ch.send(txt[:1900], allowed_mentions=discord.AllowedMentions.none())
     except Exception:  # noqa
         log.exception("erro na conferencia diaria")
+
+
+# =====================================================================
+# /aprovador: so quem tem cargo de Alto Comando / RH mexe na lista extra (aba Bot_Config)
+# =====================================================================
+FUNCOES = ["registro", "exoneracao", "advertencia", "promocao", "ausencia", "todas"]
+
+
+@bot.tree.command(name="aprovador", description="Lista extra de quem pode aprovar (só Alto Comando / RH)")
+@app_commands.describe(acao="adicionar, remover ou listar", funcao="Qual aprovação (ou todas)",
+                       pessoa="Quem (não precisa para listar)")
+@app_commands.choices(acao=[app_commands.Choice(name=a, value=a) for a in ("adicionar", "remover", "listar")],
+                      funcao=[app_commands.Choice(name=f, value=f) for f in FUNCOES])
+async def aprovador(i: discord.Interaction, acao: app_commands.Choice[str],
+                    funcao: Optional[app_commands.Choice[str]] = None, pessoa: Optional[discord.Member] = None):
+    if not bot.cargo_aprovador(i.user):
+        return await i.response.send_message("Só quem tem cargo de Alto Comando ou RH mexe nessa lista.",
+                                             ephemeral=True)
+    await i.response.defer(ephemeral=True)
+    if acao.value == "listar":
+        dados = await asyncio.to_thread(bot.planilha.aprovadores_extra)
+        txt = "\n".join(f"**{f}**: " + ", ".join(f"<@{u}>" for u in sorted(ids)) for f, ids in sorted(dados.items()))
+        return await i.followup.send(txt or "Ninguém cadastrado além dos cargos Alto Comando e RH.", ephemeral=True,
+                                     allowed_mentions=discord.AllowedMentions.none())
+    if funcao is None or pessoa is None:
+        return await i.followup.send("Informe a **função** e a **pessoa**.", ephemeral=True)
+    if acao.value == "adicionar":
+        ok = await asyncio.to_thread(bot.planilha.adicionar_aprovador, funcao.value, pessoa.id, i.user.display_name)
+        msg = "✅ Cadastrado." if ok else "Essa pessoa já estava cadastrada nessa função."
+    else:
+        n = await asyncio.to_thread(bot.planilha.remover_aprovador, funcao.value, pessoa.id)
+        msg = "✅ Removido." if n else "Essa pessoa não estava cadastrada nessa função."
+    bot._cache_aprov = (0.0, {})
+    await i.followup.send(msg, ephemeral=True)
+
+
+# =====================================================================
+# /promocao: sobe um degrau da hierarquia, exige os 4 cursos basicos e aprovacao de RH / Alto Comando
+# =====================================================================
+async def pode_pedir_promocao(membro) -> bool:
+    if await bot.pode_aprovar(membro, "promocao"):
+        return True
+    for r in membro.roles:
+        limpo = re.sub(r"[^\w\s]", "", r.name.lower()).strip()
+        if config.PROMOTER_ROLE_PREFIX and limpo.startswith(config.PROMOTER_ROLE_PREFIX):
+            return True
+    return False
+
+
+async def _checar_promocao(id_):
+    """(linha, info, nova_patente, erro)."""
+    linha = await asyncio.to_thread(bot.planilha.buscar_por_id, id_)
+    if not linha:
+        return None, None, None, "Não achei essa pessoa na planilha (apelido precisa ser `ID | Nome`)."
+    info = await asyncio.to_thread(bot.planilha.ler_linha, linha)
+    if not info["patente"]:
+        return linha, info, None, f"Patente da planilha não reconhecida: `{info['patente_txt']}`."
+    nova = regras.proxima_patente(info["patente"])
+    if nova is None:
+        return linha, info, None, "Essa pessoa já está na patente mais alta."
+    if not all(info["cursos"][:regras.CURSOS_BASICOS]):
+        return linha, info, nova, "Ainda não tem os 4 cursos básicos (A.B, A.C, M.D e P.N) marcados na planilha."
+    return linha, info, nova, None
+
+
+@bot.tree.command(name="promocao", description="Pede a promoção de um policial para a patente seguinte")
+@app_commands.describe(pessoa="Quem será promovido", motivo="Por que merece a promoção")
+async def promocao(i: discord.Interaction, pessoa: discord.Member, motivo: str):
+    if not await pode_pedir_promocao(i.user):
+        return await i.response.send_message("Só comandantes, RH e Alto Comando pedem promoção.", ephemeral=True)
+    await i.response.defer(ephemeral=True)
+    apelido = pessoa.nick or pessoa.display_name
+    id_ = regras.id_do_apelido(apelido)
+    if not id_:
+        return await i.followup.send("❌ O apelido da pessoa precisa estar no padrão `ID | Nome`.", ephemeral=True)
+    linha, info, nova, erro = await _checar_promocao(id_)
+    if erro:
+        return await i.followup.send(f"❌ {erro}", ephemeral=True)
+    ch = canal(config.CH_APROVACAO)
+    if ch is None:
+        return await i.followup.send("❌ Canal de aprovação não configurado.", ephemeral=True)
+    emb = discord.Embed(title="Pedido de promoção", color=discord.Color.blurple(), timestamp=datetime.now(timezone.utc))
+    emb.add_field(name="Pessoa", value=pessoa.mention)
+    emb.add_field(name="Nome", value=info["nome"])
+    emb.add_field(name="ID", value=id_)
+    emb.add_field(name="Unidade", value=info["unidade"])
+    emb.add_field(name="De", value=info["patente"])
+    emb.add_field(name="Para", value=nova)
+    emb.add_field(name="Motivo", value=motivo, inline=False)
+    emb.add_field(name="Solicitante", value=i.user.mention)
+    emb.set_footer(text=f"promo:{pessoa.id}|sol:{i.user.id}")
+    await ch.send(embed=emb, view=PromocaoView(), allowed_mentions=discord.AllowedMentions.none())
+    await i.followup.send(f"✅ Pedido enviado: {info['nome']} de **{info['patente']}** para **{nova}**. "
+                          "Aguarde a aprovação do RH / Alto Comando.", ephemeral=True)
+
+
+class PromocaoView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label="Aprovar promoção", style=discord.ButtonStyle.success, custom_id="promo:aprovar")
+    async def aprovar(self, i: discord.Interaction, _):
+        if not await bot.pode_aprovar(i.user, "promocao"):
+            return await i.response.send_message("Você não pode aprovar promoções.", ephemeral=True)
+        if i.message.id in bot._em_andamento:
+            return await i.response.send_message("Já está sendo processado.", ephemeral=True)
+        bot._em_andamento.add(i.message.id)
+        try:
+            await i.response.defer()
+            emb = i.message.embeds[0]
+            c = _campos(emb)
+            uid = int(emb.footer.text.split("|")[0].split(":")[1])
+            linha, info, nova, erro = await _checar_promocao(c["ID"])
+            if erro or info["patente"] != c["De"] or nova != c["Para"]:
+                return await i.followup.send("❌ A planilha mudou desde o pedido: " +
+                                             (erro or f"agora está como {info['patente']}") + ". Recuse e peça de novo.",
+                                             ephemeral=True)
+            nova_linha = await asyncio.to_thread(bot.planilha.promover, linha, nova)
+            avisos = []
+            membro = i.guild.get_member(uid)
+            if membro is None:
+                avisos.append("A pessoa não está no servidor: cargos não foram trocados.")
+            else:
+                velho, novo = achar_cargo(i.guild, c["De"]), achar_cargo(i.guild, nova)
+                try:
+                    if velho:
+                        await membro.remove_roles(velho, reason="Promoção")
+                    if novo:
+                        await membro.add_roles(novo, reason="Promoção")
+                    else:
+                        avisos.append(f"Cargo '{nova}' não encontrado no Discord.")
+                except discord.Forbidden:
+                    avisos.append("Sem permissão para trocar o cargo (cargo do bot abaixo do de patente).")
+            sol = emb.footer.text.split("sol:")[1] if "sol:" in emb.footer.text else "?"
+            sol_m = i.guild.get_member(int(sol)) if sol.isdigit() else None
+            await asyncio.to_thread(bot.planilha.log_promocao, c["ID"], c["Nome"], c["Unidade"], c["De"], nova,
+                                    c["Motivo"], sol_m.display_name if sol_m else sol, i.user.display_name)
+            emb.color = discord.Color.green()
+            emb.add_field(name="Resultado", value=f"✅ Aprovado por {i.user.mention} (linha {nova_linha})", inline=False)
+            if avisos:
+                emb.add_field(name="Atenção", value="\n".join(avisos), inline=False)
+            await i.message.edit(embed=emb, view=None)
+        except Exception as e:  # noqa
+            log.exception("promocao")
+            await i.followup.send(f"❌ Erro: `{e}`", ephemeral=True)
+        finally:
+            bot._em_andamento.discard(i.message.id)
+
+    @discord.ui.button(label="Recusar", style=discord.ButtonStyle.danger, custom_id="promo:recusar")
+    async def recusar(self, i: discord.Interaction, _):
+        if not await bot.pode_aprovar(i.user, "promocao"):
+            return await i.response.send_message("Você não pode recusar.", ephemeral=True)
+        emb = i.message.embeds[0]
+        emb.color = discord.Color.red()
+        emb.add_field(name="Resultado", value=f"❌ Recusado por {i.user.mention}", inline=False)
+        await i.response.edit_message(embed=emb, view=None)
+
+
+# =====================================================================
+# /apreensao (foto obrigatoria) e ranking semanal por unidade
+# =====================================================================
+@bot.tree.command(name="apreensao", description="Registra uma apreensão (foto obrigatória)")
+@app_commands.describe(foto="Print/foto da apreensão", descricao="O que foi apreendido",
+                       oficial2="Outro oficial que participou", oficial3="Outro oficial", oficial4="Outro oficial")
+async def apreensao(i: discord.Interaction, foto: discord.Attachment, descricao: str,
+                    oficial2: Optional[discord.Member] = None, oficial3: Optional[discord.Member] = None,
+                    oficial4: Optional[discord.Member] = None):
+    if not (getattr(foto, "content_type", "") or "").startswith("image/"):
+        return await i.response.send_message("❌ A prova precisa ser uma **imagem**.", ephemeral=True)
+    await i.response.defer(ephemeral=True)
+    pessoas, vistos, oficiais, avisos = [i.user, oficial2, oficial3, oficial4], set(), [], []
+    for m in pessoas:
+        if m is None or m.id in vistos:
+            continue
+        vistos.add(m.id)
+        id_ = regras.id_do_apelido(m.nick or m.display_name)
+        linha = await asyncio.to_thread(bot.planilha.buscar_por_id, id_) if id_ else None
+        if not linha:
+            if m is i.user:
+                return await i.followup.send("❌ Você não está na planilha (apelido `ID | Nome`).", ephemeral=True)
+            avisos.append(f"{m.mention} não está na planilha e ficou sem crédito.")
+            continue
+        info = await asyncio.to_thread(bot.planilha.ler_linha, linha)
+        oficiais.append((id_, info["nome"], regras.unidade_base(info["unidade"])))
+    prova = foto.url
+    ch = canal(config.CH_APREENSOES)
+    if ch:
+        nomes = ", ".join(f"{n} ({u})" for _, n, u in oficiais)
+        msg = await ch.send(f"**Apreensão** - {descricao}\nOficiais: {nomes}", file=await foto.to_file(),
+                            allowed_mentions=discord.AllowedMentions.none())
+        prova = msg.jump_url
+    proto = await asyncio.to_thread(bot.planilha.registrar_apreensao, oficiais, descricao, prova,
+                                    i.user.display_name, datetime.now(timezone.utc).isoformat())
+    await i.followup.send(f"✅ Apreensão #{proto} registrada para {len(oficiais)} oficial(is)."
+                          + ("\n⚠️ " + "\n⚠️ ".join(avisos) if avisos else ""), ephemeral=True,
+                          allowed_mentions=discord.AllowedMentions.none())
+
+
+async def texto_ranking(inicio, fim):
+    regs = await asyncio.to_thread(bot.planilha.apreensoes_entre, inicio.astimezone(timezone.utc),
+                                   fim.astimezone(timezone.utc))
+    rk = regras.ranking_por_unidade(regs)
+    titulo = f"**Ranking de apreensões** ({inicio:%d/%m} a {(fim - timedelta(days=1)):%d/%m})\n"
+    if not rk:
+        return titulo + "Nenhuma apreensão registrada."
+    partes = []
+    for u, lista in rk.items():
+        linhas = [f"{k}. {n} ({id_}) - {q}" for k, (n, id_, q) in enumerate(lista[:10], 1)]
+        partes.append(f"__{u}__\n" + "\n".join(linhas))
+    return (titulo + "\n\n".join(partes))[:1900]
+
+
+@bot.tree.command(name="ranking_apreensoes", description="Mostra o ranking de apreensões por unidade")
+@app_commands.describe(semana="Semana atual ou a anterior")
+@app_commands.choices(semana=[app_commands.Choice(name="atual", value="atual"),
+                              app_commands.Choice(name="anterior", value="anterior")])
+async def ranking_apreensoes(i: discord.Interaction, semana: Optional[app_commands.Choice[str]] = None):
+    await i.response.defer()
+    ini, fim = regras.semana_de(datetime.now(BR))
+    if semana and semana.value == "anterior":
+        ini, fim = ini - timedelta(days=7), ini
+    await i.followup.send(await texto_ranking(ini, fim), allowed_mentions=discord.AllowedMentions.none())
+
+
+@tasks.loop(time=dtime(hour=0, minute=5, tzinfo=BR))
+async def ranking_semanal():
+    """Toda segunda 00:05 (Brasilia) posta o ranking da semana que acabou."""
+    try:
+        agora = datetime.now(BR)
+        if agora.weekday() != 0:
+            return
+        ch = canal(config.CH_RANKING or config.CH_APREENSOES)
+        if ch:
+            ini, _ = regras.semana_de(agora)
+            await ch.send(await texto_ranking(ini - timedelta(days=7), ini),
+                          allowed_mentions=discord.AllowedMentions.none())
+    except Exception:  # noqa
+        log.exception("erro no ranking semanal")
 
 
 # =====================================================================

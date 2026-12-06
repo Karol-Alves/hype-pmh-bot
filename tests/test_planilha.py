@@ -1,27 +1,36 @@
-import os
-import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 
 from tests import fakes
 
 fakes.instalar_gspread()
+import sys  # noqa: E402
 sys.modules.pop("bot.planilha", None)
-from bot.planilha import Planilha  # noqa: E402
+from bot.planilha import (C_CURSOS, C_DATA, C_FUNCOES, C_ID, C_NOME, C_PATENTE, C_PUNICAO,  # noqa: E402
+                          C_STATUS, C_UNIDADE, Planilha)
+
+MENU = ["✦✦✦ | Coronel", "✦✦✧ | Ten. Coronel", "✦✧✧ | Major", "✧✧✧ | Capitão", "★ ★ | 1º Tenente",
+        "★ | 2º Tenente", "✯ | Aspirante", "△ | Subtenente", "1º | Sargento", "2º | Sargento", "3º | Sargento",
+        "︽ | Cabo", "︿ | Soldado ", "🔰 | Aluno"]
 
 
 def montar():
+    """Mesmo desenho da aba Policia de dez/2026 (colunas C, E, G, I...; blocos separados por linhas vazias):
+    oficiais 7-8 | comandantes e sargentos 10-11 | RPM 13-14 | (2 vazias) PEN 17 | TOR 19-20 | GRR 22 | GAT 24"""
     ws = fakes.FakeWS("Policia")
-    # blocos: oficiais 7-8 | sargentos 10-11 | RPM 13-14 | TOR 16 | GRR 18
-    linhas = {7: ("1", "Ana Alfa", "✦✦✦ | Coronel", "Comando-Geral"), 8: ("2", "Bia Beta", "✦✧✧ | Major", "RH"),
-              10: ("3", "Caio Gama", "3º | Sargento", "RPM"), 11: ("4", "Dani Delta", "3º | Sargento", "TOR"),
-              13: ("5", "Edu Eps", "︿ | Cabo", "RPM"), 14: ("6", "Fabi Zeta", "︽ | Soldado", "RPM"),
-              16: ("7", "Gil Eta", "︿ | Cabo", "TOR"), 18: ("8", "Hugo Teta", "🔰 | Aluno", "GRR")}
+    linhas = {7: ("1", "Ana Alfa", "✦✦✦ | Coronel", "Comando-Geral"), 8: ("2", "Bia Beta", "✦✧✧ | Major", "(C) PMH"),
+              10: ("3", "Caio Gama", "3º | Sargento", "(C) TOR"), 11: ("4", "Dani Delta", "︽ | Cabo", "(C) GAT"),
+              13: ("5", "Edu Eps", "︽ | Cabo", "RPM"), 14: ("6", "Fabi Zeta", "︿ | Soldado ", "RPM"),
+              17: ("7", "Ze Pilintra", "︿ | Soldado ", "(R) PEN"),
+              19: ("8", "Gil Eta", "︽ | Cabo", "TOR"), 20: ("9", "Iris Iota", "🔰 | Aluno", "TOR"),
+              22: ("10", "Hugo Teta", "🔰 | Aluno", "GRR"), 24: ("11", "Kami Kapa", "︿ | Soldado ", "GAT")}
     for r, (i, n, p, u) in linhas.items():
-        ws.set(r, 2, i); ws.set(r, 4, n); ws.set(r, 6, p); ws.set(r, 8, u)
-        ws.set(r, 29, "ATIVO"); ws.set(r, 31, "01/01/2026")
+        ws.set(r, C_ID, i); ws.set(r, C_NOME, n); ws.set(r, C_PATENTE, p); ws.set(r, C_UNIDADE, u)
+        for c in range(C_CURSOS[0], C_CURSOS[1] + 1):
+            ws.set(r, c, True)
+        ws.set(r, C_STATUS, "ATIVO"); ws.set(r, C_DATA, "12/11")
     sh = fakes.FakeSH(ws)
-    sh.opcoes_patente = ["✦✦✦ | Coronel", "3º | Sargento", "︿ | Cabo", "︽ | Soldado", "🔰 | Aluno"]
+    sh.opcoes_patente = MENU
     p = Planilha.__new__(Planilha)
     p.sh, p.ws = sh, ws
     return p, ws, sh
@@ -32,53 +41,89 @@ class TestPlanilha(unittest.TestCase):
         p, ws, _ = montar()
         self.assertEqual(p.buscar_por_id("5"), 13)
         self.assertIsNone(p.buscar_por_id("99"))
-        self.assertEqual(p.buscar_por_nome("hugo teta"), 18)
-        self.assertEqual(p.ids_da_planilha(), ["1", "2", "3", "4", "5", "6", "7", "8"])
+        self.assertEqual(p.buscar_por_nome("hugo teta"), 22)
+        self.assertEqual(p.ids_da_planilha(), [str(n) for n in range(1, 12)])
 
-    def test_inserir_soldado_gat_vai_para_bloco_rpm(self):
+    def test_ler_linha(self):
+        p, ws, _ = montar()
+        info = p.ler_linha(14)
+        self.assertEqual((info["id"], info["nome"], info["patente"], info["unidade"]),
+                         ("6", "Fabi Zeta", "Soldado", "RPM"))
+        self.assertTrue(p.cursos_basicos_ok(14))
+        ws.set(14, C_CURSOS[0] + 2, False)
+        self.assertFalse(p.cursos_basicos_ok(14))
+        ws.set(14, C_CURSOS[0] + 2, True); ws.set(14, C_CURSOS[1], False)   # G.C nao e basico
+        self.assertTrue(p.cursos_basicos_ok(14))
+
+    def test_inserir_soldado_gat_vai_para_bloco_gat(self):
         p, ws, sh = montar()
         nova = p.inserir("50", "Zeca Novo", "Soldado", "GAT")
-        self.assertEqual(nova, 15)                     # fim do bloco RPM (14) + 1
-        self.assertEqual(ws.g[(15, 4)], "Zeca Novo")
-        self.assertEqual(ws.g[(15, 8)], "GAT")
-        self.assertEqual(ws.g[(15, 6)], "︽ | Soldado")  # texto exato do menu
-        self.assertEqual(ws.g[(15, 29)], "ATIVO")
-        self.assertRegex(ws.g[(15, 31)], r"\d{2}/\d{2}/\d{4}")
-        for c in list(range(16, 22)) + [23, 24, 26, 27]:
-            self.assertEqual(ws.g[(15, c)], "FALSE")
-        # linhas de baixo foram empurradas, nada se perdeu
-        self.assertEqual(ws.g[(17, 4)], "Gil Eta")
-        self.assertEqual(ws.g[(19, 4)], "Hugo Teta")
-        # copiou formatacao e validacao
+        self.assertEqual(nova, 25)
+        self.assertEqual(ws.g[(25, C_NOME)], "Zeca Novo")
+        self.assertEqual(ws.g[(25, C_UNIDADE)], "GAT")
+        self.assertEqual(ws.g[(25, C_PATENTE)], "︿ | Soldado ")      # texto exato do menu
+        self.assertEqual(ws.g[(25, C_STATUS)], "ATIVO")
+        self.assertRegex(ws.g[(25, C_DATA)], r"^\d{2}/\d{2}$")      # mesmo formato da planilha (dd/mm)
+        for a, b in (C_CURSOS, C_FUNCOES, C_PUNICAO):
+            for c in range(a, b + 1):
+                self.assertIs(ws.g[(25, c)], False)
         tipos = [r["copyPaste"]["pasteType"] for r in sh.pedidos[0]["requests"] if "copyPaste" in r]
         self.assertEqual(tipos, ["PASTE_FORMAT", "PASTE_DATA_VALIDATION"])
 
     def test_inserir_blocos_certos(self):
-        casos = [("Capitão", "RPM", 9), ("3º Sargento", "GRR", 12), ("Cabo", "COTH", 17), ("Aluno", "GRR", 19)]
+        casos = [("Capitão", "RPM", 9), ("3º Sargento", "GRR", 12), ("Aluno", "RPM", 15),
+                 ("Cabo", "TOR", 21), ("Cabo", "COTH", 21), ("Aluno", "GRR", 23), ("Soldado", "PEN", 18)]
         for pat, uni, esperado in casos:
             p, ws, _ = montar()
             self.assertEqual(p.inserir("60", "Teste Nome", pat, uni), esperado, (pat, uni))
+            self.assertEqual(ws.g[(esperado, C_NOME)], "Teste Nome")
+        # linhas de baixo foram empurradas, nada se perdeu
+        p, ws, _ = montar()
+        p.inserir("60", "Teste Nome", "Aluno", "RPM")
+        self.assertEqual(ws.g[(18, C_NOME)], "Ze Pilintra")
+        self.assertEqual(ws.g[(25, C_NOME)], "Kami Kapa")
 
-    def test_unidade_invalida(self):
+    def test_unidade_sem_bloco(self):
         p, _, _ = montar()
         with self.assertRaises(ValueError):
-            p.inserir("60", "Teste Nome", "Cabo", "GIP")
+            p.inserir("60", "Teste Nome", "Cabo", "GTM")
+
+    def test_promover_no_mesmo_bloco(self):
+        p, ws, _ = montar()
+        self.assertEqual(p.promover(14, "Cabo"), 14)
+        self.assertEqual(ws.g[(14, C_PATENTE)], "︽ | Cabo")
+        self.assertEqual(ws.g[(14, C_NOME)], "Fabi Zeta")
+
+    def test_promover_muda_de_bloco_e_guarda_tudo(self):
+        p, ws, _ = montar()
+        ws.set(19, C_FUNCOES[0], True); ws.set(19, C_PUNICAO[0], True); ws.set(19, C_STATUS, "AUSÊNCIA")
+        final = p.promover(19, "3º Sargento")          # Cabo da TOR vira sargento: sobe para o bloco de cima
+        self.assertEqual(final, 12)
+        self.assertEqual(ws.g[(12, C_NOME)], "Gil Eta")
+        self.assertEqual(ws.g[(12, C_PATENTE)], "3º | Sargento")
+        self.assertEqual(ws.g[(12, C_UNIDADE)], "TOR")
+        self.assertIs(ws.g[(12, C_FUNCOES[0])], True)
+        self.assertIs(ws.g[(12, C_PUNICAO[0])], True)
+        self.assertEqual(ws.g[(12, C_STATUS)], "AUSÊNCIA")
+        self.assertEqual(p.ids_da_planilha().count("8"), 1)     # nao duplicou
+        self.assertEqual(ws.g[(20, C_NOME)], "Iris Iota")       # bloco TOR ficou certo
+        self.assertEqual(p.buscar_por_id("9"), 20)
 
     def test_remover(self):
         p, ws, _ = montar()
         p.remover(13)
-        self.assertEqual(ws.g[(13, 4)], "Fabi Zeta")
+        self.assertEqual(ws.g[(13, C_NOME)], "Fabi Zeta")
 
     def test_status_e_punicao(self):
         p, ws, _ = montar()
-        p.set_status(13, "AUSENTE")
-        self.assertEqual(ws.g[(13, 29)], "AUSENTE")
+        p.set_status(13, "AUSÊNCIA")
+        self.assertEqual(ws.g[(13, C_STATUS)], "AUSÊNCIA")
         self.assertFalse(p.punicao_marcada(13, 1))
         p.marcar_punicao(13, 1)
         self.assertTrue(p.punicao_marcada(13, 1))
         self.assertFalse(p.punicao_marcada(13, 2))
         p.marcar_punicao(13, 2)
-        self.assertEqual(ws.g[(13, 27)], True)
+        self.assertIs(ws.g[(13, C_PUNICAO[1])], True)
 
     def test_exoneracao_com_cabecalho(self):
         p, ws, sh = montar()
@@ -91,11 +136,13 @@ class TestPlanilha(unittest.TestCase):
         self.assertEqual(linha[4], "Karol")
         self.assertRegex(linha[3], r"\d{2}/\d{2}/\d{4}")
 
-    def test_exoneracao_sem_cabecalho(self):
+    def test_exoneracao_cria_aba_se_nao_existe(self):
         p, ws, sh = montar()
-        sh.add_worksheet("Exoneração")
-        p.registrar_exoneracao("Edu Eps", "5", "Inatividade", "Karol")
-        self.assertEqual(sh.abas["Exoneração"].get_all_values()[0][:3], ["Edu Eps", "5", "Inatividade"])
+        p.registrar_exoneracao("Edu Eps", "5", "Inatividade", "Karol", "BL 7 dia(s)")
+        vals = sh.abas["Exoneração"].get_all_values()
+        self.assertEqual(vals[0][:2], ["Nome", "ID"])
+        self.assertEqual(vals[1][:3], ["Edu Eps", "5", "Inatividade"])
+        self.assertEqual(vals[1][5], "BL 7 dia(s)")
 
     def test_bans(self):
         p, ws, sh = montar()
@@ -106,30 +153,66 @@ class TestPlanilha(unittest.TestCase):
         p.apagar_ban(2)
         self.assertEqual(p.bans_vencidos(), [])
 
-    def test_ausencias(self):
+    def test_ausencias_com_avaliacao(self):
         p, ws, sh = montar()
         agora = datetime.now(timezone.utc)
         self.assertEqual(p.nova_ausencia("5", "Edu Eps", (agora - timedelta(hours=1)).isoformat(), "viagem"), 1)
         self.assertEqual(p.nova_ausencia("6", "Fabi Zeta", (agora + timedelta(days=3)).isoformat(), "saúde"), 2)
-        self.assertTrue(p.ausencia_ativa("5"))
+        self.assertTrue(p.ausencia_ativa("5"))                  # pendente tambem bloqueia novo pedido
+        self.assertEqual(p.ausencias_vencidas(), [])            # pendente nao "encerra"
+        self.assertEqual([(x[1], x[2]) for x in p.pedidos_ausencia_vencidos()], [("1", "5")])
+        linha, aus = p.ausencia(2)
+        self.assertEqual((aus["id"], aus["status"]), ("6", "PENDENTE"))
+        p.set_status_ausencia(linha, "ATIVA", "Karol")
+        self.assertEqual(p.ausencia(2)[1]["status"], "ATIVA")
+        l1, _ = p.ausencia(1)
+        p.set_status_ausencia(l1, "ATIVA", "Karol")
         v = p.ausencias_vencidas()
         self.assertEqual([(x[1], x[2]) for x in v], [("1", "5")])
         p.encerrar_ausencia(v[0][0])
         self.assertFalse(p.ausencia_ativa("5"))
         self.assertTrue(p.ausencia_ativa("6"))
-        self.assertEqual(p.ausencias_vencidas(), [])
+        self.assertEqual(p.ausencia(99), (None, None))
 
     def test_config_aprovadores(self):
         p, ws, sh = montar()
         self.assertEqual(p.aprovadores_extra(), {})
-        cfg = sh.add_worksheet("Bot_Config")
-        cfg.append_row(["Função", "ID"]); cfg.append_row(["registro", "123"]); cfg.append_row(["todas", "x"])
-        self.assertEqual(p.aprovadores_extra(), {"registro": {123}})
+        self.assertTrue(p.adicionar_aprovador("registro", 123, "Karol"))
+        self.assertFalse(p.adicionar_aprovador("registro", 123, "Karol"))
+        p.adicionar_aprovador("todas", 456, "Karol")
+        self.assertEqual(p.aprovadores_extra(), {"registro": {123}, "todas": {456}})
+        self.assertEqual(p.remover_aprovador("registro", 123), 1)
+        self.assertEqual(p.aprovadores_extra(), {"todas": {456}})
+
+    def test_proteger_config_uma_vez(self):
+        p, ws, sh = montar()
+        self.assertTrue(p.proteger_config("robo@x.iam.gserviceaccount.com"))
+        self.assertFalse(p.proteger_config("robo@x.iam.gserviceaccount.com"))
+        prot = sh.abas["Bot_Config"].protegida[0]
+        self.assertEqual(prot["editors"]["users"], ["robo@x.iam.gserviceaccount.com"])
+        self.assertFalse(prot["warningOnly"])
 
     def test_log_advertencia(self):
         p, ws, sh = montar()
         p.log_advertencia("5", "Edu Eps", "P1", "atraso", "Karol")
         self.assertEqual(sh.abas["Bot_Advertencias"].get_all_values()[1][1:5], ["5", "Edu Eps", "P1", "atraso"])
+
+    def test_log_promocao(self):
+        p, ws, sh = montar()
+        p.log_promocao("6", "Fabi Zeta", "RPM", "Soldado", "Cabo", "mérito", "Comandante", "Karol")
+        self.assertEqual(sh.abas["Bot_Promocoes"].get_all_values()[1][1:],
+                         ["6", "Fabi Zeta", "RPM", "Soldado", "Cabo", "mérito", "Comandante", "Karol"])
+
+    def test_apreensoes(self):
+        p, ws, sh = montar()
+        t0 = datetime(2026, 12, 7, 12, tzinfo=timezone.utc)
+        p1 = p.registrar_apreensao([("5", "Edu Eps", "RPM"), ("8", "Gil Eta", "TOR")], "armas", "link", "Edu",
+                                   t0.isoformat())
+        p2 = p.registrar_apreensao([("5", "Edu Eps", "RPM")], "drogas", "link", "Edu",
+                                   (t0 + timedelta(days=8)).isoformat())
+        self.assertEqual((p1, p2), (1, 2))
+        semana = p.apreensoes_entre(t0 - timedelta(days=1), t0 + timedelta(days=6))
+        self.assertEqual(sorted(r["id"] for r in semana), ["5", "8"])
 
 
 if __name__ == "__main__":

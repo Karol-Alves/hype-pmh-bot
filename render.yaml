@@ -15,6 +15,14 @@ services:
         sync: false
       - key: CHANNEL_EXONERACOES_ID
         sync: false
+      - key: CHANNEL_AUSENCIAS_LOG_ID
+        sync: false
+      - key: CHANNEL_CONFERENCIA_ID
+        sync: false
+      - key: CHANNEL_APREENSOES_ID
+        sync: false
+      - key: CHANNEL_RANKING_ID
+        sync: false
       - key: SHEET_ID
         sync: false
       - key: GOOGLE_CREDENTIALS_B64

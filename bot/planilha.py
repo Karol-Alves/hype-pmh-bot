@@ -9,13 +9,30 @@ from . import regras
 
 ESCOPOS = ["https://www.googleapis.com/auth/spreadsheets"]
 PRIMEIRA_LINHA = 7
-# colunas (1-based) da aba Policia
-C_ID, C_NOME, C_PATENTE, C_UNIDADE = 2, 4, 6, 8
-C_CURSOS = (16, 21)   # P:U
-C_FUNCOES = (23, 24)  # W:X
-C_PUNICAO = (26, 27)  # Z:AA  (P1, P2)
-C_STATUS, C_DATA = 29, 31
+# colunas (1-based) da aba Policia (layout de dez/2026, com as colunas pretas de separacao)
+C_ID, C_NOME, C_PATENTE, C_UNIDADE = 3, 5, 7, 9          # C, E, G, I
+C_CURSOS = (17, 22)    # Q:V  (A.B, A.C, M.D, P.N, APH, G.C)
+C_FUNCOES = (24, 25)   # X:Y  (GIP, RH)
+C_PUNICAO = (27, 28)   # AA:AB (P1, P2)
+C_STATUS, C_DATA = 30, 32                                 # AD, AF
+LARGURA = C_DATA - C_ID + 1                               # C..AF
+STATUS_ATIVO, STATUS_AUSENCIA = "ATIVO", "AUSÊNCIA"       # textos exatos do menu de status
 BR = timezone(timedelta(hours=-3))
+
+CAB_CONFIG = ["Função (registro/exoneracao/advertencia/promocao/ausencia/todas)", "ID do Discord",
+              "Cadastrado por", "Data"]
+CAB_AUSENCIAS = ["Protocolo", "ID", "Nome", "Até (ISO)", "Motivo", "Status", "Avaliado por"]
+CAB_PROMOCOES = ["Data", "ID", "Nome", "Unidade", "De", "Para", "Motivo", "Solicitado por", "Aprovado por"]
+CAB_APREENSOES = ["Protocolo", "Data (ISO)", "ID", "Nome", "Unidade", "Descrição", "Prova (link)", "Registrado por"]
+CAB_EXONERACAO = ["Nome", "ID", "Motivo", "Data", "Exonerado por", "BL"]
+
+
+def _a1(linha, col):
+    return gspread.utils.rowcol_to_a1(linha, col)
+
+
+def _bool(v):
+    return v is True or str(v).strip().upper() in ("TRUE", "VERDADEIRO", "1")
 
 
 class Planilha:
@@ -26,10 +43,10 @@ class Planilha:
         self.ws = self.sh.worksheet("Policia")
 
     # ---------- leitura ----------
-    def _linhas(self):
-        """Linhas B..AE a partir da 7 (lista de listas, preenchidas ate AE)."""
-        dados = self.ws.get("B%d:AE400" % PRIMEIRA_LINHA, value_render_option="FORMATTED_VALUE")
-        return [r + [""] * (30 - len(r)) for r in dados]
+    def _linhas(self, render="FORMATTED_VALUE"):
+        """Linhas C..AF a partir da 7. Indices: 0=ID, 2=Nome, 4=Patente, 6=Unidade."""
+        dados = self.ws.get("C%d:AF400" % PRIMEIRA_LINHA, value_render_option=render)
+        return [list(r) + [""] * (LARGURA - len(r)) for r in dados]
 
     def buscar_por_id(self, id_):
         for k, r in enumerate(self._linhas()):
@@ -44,18 +61,30 @@ class Planilha:
                 return PRIMEIRA_LINHA + k
         return None
 
+    def _linha_crua(self, linha):
+        r = self.ws.get("C%d:AF%d" % (linha, linha), value_render_option="UNFORMATTED_VALUE")
+        r = list(r[0]) if r else []
+        return r + [""] * (LARGURA - len(r))
+
     def ler_linha(self, linha):
-        r = self.ws.get("B%d:AE%d" % (linha, linha))[0]
-        r += [""] * (30 - len(r))
-        return {"id": r[0], "nome": r[2], "patente": r[4], "unidade": r[6]}
+        r = self._linha_crua(linha)
+        cursos = [_bool(r[c - C_ID]) for c in range(C_CURSOS[0], C_CURSOS[1] + 1)]
+        return {"id": str(r[0]).strip(), "nome": str(r[2]).strip(), "patente_txt": str(r[4]),
+                "patente": regras.normalizar_patente(r[4]), "unidade": str(r[6]).strip(),
+                "cursos": cursos, "status": str(r[C_STATUS - C_ID]).strip()}
+
+    def cursos_basicos_ok(self, linha):
+        return all(self.ler_linha(linha)["cursos"][:regras.CURSOS_BASICOS])
+
+    def ids_da_planilha(self):
+        return [str(r[0]).strip() for r in self._linhas() if str(r[2]).strip() and str(r[0]).strip()]
 
     # ---------- escrita ----------
     def _opcoes_validacao(self, coluna, linha):
         """Lista de opcoes do menu (chips) de uma celula, lida da validacao de dados."""
-        a1 = gspread.utils.rowcol_to_a1(linha, coluna)
         meta = self.sh.fetch_sheet_metadata({
             "includeGridData": True,
-            "ranges": ["Policia!%s" % a1],
+            "ranges": ["Policia!%s" % _a1(linha, coluna)],
             "fields": "sheets.data.rowData.values.dataValidation",
         })
         try:
@@ -65,7 +94,7 @@ class Planilha:
             return []
 
     def texto_patente(self, patente, linha_modelo):
-        """Texto exato do menu para a patente (ex.: '︿ | Cabo')."""
+        """Texto exato do menu para a patente (ex.: '︽ | Cabo')."""
         for op in self._opcoes_validacao(C_PATENTE, linha_modelo):
             if regras.normalizar_patente(op) == patente:
                 return op
@@ -73,52 +102,70 @@ class Planilha:
 
     def _data_hoje(self, linha_modelo):
         hoje = datetime.now(BR)
-        atual = self.ws.cell(linha_modelo, C_DATA).value or ""
-        if re.fullmatch(r"\d{2}/\d{2}/\d{4}", atual):
-            return hoje.strftime("%d/%m/%Y")
+        atual = str(self.ws.cell(linha_modelo, C_DATA).value or "")
+        if re.fullmatch(r"\d{2}/\d{2}", atual):
+            return hoje.strftime("%d/%m")
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}", atual):
             return hoje.strftime("%Y-%m-%d")
         return hoje.strftime("%d/%m/%Y")
 
-    def inserir(self, id_, nome, patente, unidade):
-        """Insere a linha no fim do bloco certo (mantem formatacao, menus e checkboxes)."""
-        bloco = regras.grupo_bloco(patente, unidade)
+    def _blocos(self):
+        return regras.identificar_blocos(self._linhas(), PRIMEIRA_LINHA)
+
+    def _abrir_linha(self, patente, unidade):
+        """Cria uma linha vazia no fim do bloco certo, copiando formato e menus. Devolve (linha, linha_modelo)."""
+        chave = regras.grupo_bloco(patente, unidade)
+        bloco = regras.bloco_destino(self._blocos(), chave)
         if bloco is None:
-            raise ValueError("Unidade sem bloco na planilha: %s" % unidade)
-        nomes = [(r[0] if r else "") for r in self.ws.get("D%d:D400" % PRIMEIRA_LINHA)]
-        blocos = regras.localizar_blocos(nomes)
-        if bloco >= len(blocos):
-            raise RuntimeError("Bloco %d nao encontrado na aba Policia (blocos achados: %d)." % (bloco, len(blocos)))
-        fim = blocos[bloco][1]
+            raise ValueError("Não achei na planilha o bloco de %s (%s)." % (chave, unidade))
+        fim = bloco[1]
         nova = fim + 1
         sid = self.ws.id
-        pedidos = [
-            {"insertDimension": {"range": {"sheetId": sid, "dimension": "ROWS",
-                                           "startIndex": nova - 1, "endIndex": nova},
-                                 "inheritFromBefore": True}},
-        ]
+        pedidos = [{"insertDimension": {"range": {"sheetId": sid, "dimension": "ROWS",
+                                                  "startIndex": nova - 1, "endIndex": nova},
+                                        "inheritFromBefore": True}}]
         for tipo in ("PASTE_FORMAT", "PASTE_DATA_VALIDATION"):
             pedidos.append({"copyPaste": {
                 "source": {"sheetId": sid, "startRowIndex": fim - 1, "endRowIndex": fim,
-                           "startColumnIndex": 1, "endColumnIndex": 31},
+                           "startColumnIndex": 0, "endColumnIndex": C_DATA},
                 "destination": {"sheetId": sid, "startRowIndex": nova - 1, "endRowIndex": nova,
-                                "startColumnIndex": 1, "endColumnIndex": 31},
+                                "startColumnIndex": 0, "endColumnIndex": C_DATA},
                 "pasteType": tipo}})
-        data = self._data_hoje(fim)
-        txt_patente = self.texto_patente(patente, fim)
         self.sh.batch_update({"requests": pedidos})
-        self._escrever_linha(nova, id_, nome, txt_patente, unidade, data)
-        return nova
+        return nova, fim
 
-    def _escrever_linha(self, linha, id_, nome, patente_txt, unidade, data):
-        def a1(c):
-            return gspread.utils.rowcol_to_a1(linha, c)
-        cb = lambda a, b: [(a1(c), "FALSE") for c in range(a, b + 1)]
-        itens = [(a1(C_ID), str(id_)), (a1(C_NOME), nome), (a1(C_PATENTE), patente_txt),
-                 (a1(C_UNIDADE), unidade), (a1(C_STATUS), "ATIVO"), (a1(C_DATA), data)]
-        itens += cb(*C_CURSOS) + cb(*C_FUNCOES) + cb(*C_PUNICAO)
+    def inserir(self, id_, nome, patente, unidade):
+        """Insere a linha no fim do bloco certo (mantem formatacao, menus e checkboxes)."""
+        chave = regras.grupo_bloco(patente, unidade)
+        bloco = regras.bloco_destino(self._blocos(), chave)
+        if bloco is None:
+            raise ValueError("Unidade sem bloco na planilha: %s" % unidade)
+        data = self._data_hoje(bloco[1])
+        txt_patente = self.texto_patente(patente, bloco[1])
+        nova, _ = self._abrir_linha(patente, unidade)
+        itens = [(_a1(nova, C_ID), str(id_)), (_a1(nova, C_NOME), nome), (_a1(nova, C_PATENTE), txt_patente),
+                 (_a1(nova, C_UNIDADE), unidade), (_a1(nova, C_STATUS), STATUS_ATIVO), (_a1(nova, C_DATA), data)]
+        for a, b in (C_CURSOS, C_FUNCOES, C_PUNICAO):
+            itens += [(_a1(nova, c), False) for c in range(a, b + 1)]
         self.ws.batch_update([{"range": a, "values": [[v]]} for a, v in itens],
                              value_input_option="USER_ENTERED")
+        return nova
+
+    def promover(self, linha, nova_patente):
+        """Troca a patente. Se a nova patente pertence a outro bloco (ex.: Cabo -> 3o Sargento),
+        move a linha inteira para o fim do bloco certo, mantendo cursos, funcoes, punicoes e status.
+        Devolve a linha final."""
+        info = self.ler_linha(linha)
+        txt = self.texto_patente(nova_patente, linha)
+        if regras.grupo_bloco(info["patente"], info["unidade"]) == regras.grupo_bloco(nova_patente, info["unidade"]):
+            self.ws.update_cell(linha, C_PATENTE, txt)
+            return linha
+        valores = self._linha_crua(linha)
+        valores[C_PATENTE - C_ID] = txt
+        nova, _ = self._abrir_linha(nova_patente, info["unidade"])
+        self.ws.update("C%d:AF%d" % (nova, nova), [valores], value_input_option="USER_ENTERED")
+        self.ws.delete_rows(linha + 1 if nova <= linha else linha)
+        return nova if nova <= linha else nova - 1
 
     def remover(self, linha):
         self.ws.delete_rows(linha)
@@ -126,6 +173,13 @@ class Planilha:
     def marcar_punicao(self, linha, nivel):
         """nivel 1 ou 2 -> marca P1/P2."""
         self.ws.update_cell(linha, C_PUNICAO[0] + (nivel - 1), True)
+
+    def set_status(self, linha, status):
+        self.ws.update_cell(linha, C_STATUS, status)
+
+    def punicao_marcada(self, linha, nivel):
+        v = self.ws.cell(linha, C_PUNICAO[0] + (nivel - 1), value_render_option="UNFORMATTED_VALUE").value
+        return _bool(v)
 
     # ---------- abas auxiliares ----------
     def _aba(self, nome, cabecalho):
@@ -137,8 +191,8 @@ class Planilha:
             return ws
 
     def registrar_exoneracao(self, nome, id_, motivo, quem, bl_texto=""):
-        """Acrescenta na aba Exoneração, casando colunas pelo cabecalho existente."""
-        ws = self.sh.worksheet("Exoneração")
+        """Acrescenta na aba Exoneração (cria se nao existir), casando colunas pelo cabecalho."""
+        ws = self._aba("Exoneração", CAB_EXONERACAO)
         topo = ws.get("A1:L12")
         mapa, cab = {}, None
         for k, r in enumerate(topo):
@@ -151,6 +205,7 @@ class Planilha:
                     elif "motivo" in c: mapa.setdefault("motivo", j)
                     elif "data" in c: mapa.setdefault("data", j)
                     elif "exonerad" in c or "respons" in c or "quem" in c: mapa.setdefault("quem", j)
+                    elif c == "bl" or "bl" in c.split(): mapa.setdefault("bl", j)
                 break
         hoje = datetime.now(BR).strftime("%d/%m/%Y")
         if cab is None:
@@ -158,11 +213,13 @@ class Planilha:
             return
         largura = max(list(mapa.values()) + [5]) + 1
         linha = [""] * largura
-        for k, v in (("nome", nome), ("id", str(id_)), ("motivo", motivo), ("data", hoje), ("quem", quem)):
+        for k, v in (("nome", nome), ("id", str(id_)), ("motivo", motivo), ("data", hoje), ("quem", quem),
+                     ("bl", bl_texto)):
             if k in mapa:
                 linha[mapa[k]] = v
         ws.append_row(linha, value_input_option="USER_ENTERED")
 
+    # ----- aprovadores extras (so Alto Comando / RH cadastram, pelo comando /aprovador) -----
     def aprovadores_extra(self):
         """IDs de Discord cadastrados na aba Bot_Config (coluna A = funcao, B = ID)."""
         try:
@@ -175,9 +232,36 @@ class Planilha:
                 res.setdefault(r[0].strip().lower(), set()).add(int(r[1]))
         return res
 
-    def criar_aba_config(self):
-        self._aba("Bot_Config", ["Função (registro/exoneracao/todas)", "ID do Discord"])
+    def adicionar_aprovador(self, funcao, user_id, quem):
+        if user_id in self.aprovadores_extra().get(funcao, set()):
+            return False
+        self._aba("Bot_Config", CAB_CONFIG).append_row(
+            [funcao, str(user_id), quem, datetime.now(BR).strftime("%d/%m/%Y")])
+        return True
 
+    def remover_aprovador(self, funcao, user_id):
+        ws = self._aba("Bot_Config", CAB_CONFIG)
+        linhas = [k for k, r in enumerate(ws.get_all_values()[1:], start=2)
+                  if len(r) >= 2 and r[0].strip().lower() == funcao and r[1].strip() == str(user_id)]
+        for k in sorted(linhas, reverse=True):
+            ws.delete_rows(k)
+        return len(linhas)
+
+    def proteger_config(self, email_robo):
+        """Tranca a aba Bot_Config: so o bot (e o dono da planilha) editam direto.
+        Assim a lista muda apenas pelo /aprovador, que so Alto Comando e RH usam."""
+        ws = self._aba("Bot_Config", CAB_CONFIG)
+        meta = self.sh.fetch_sheet_metadata({"fields": "sheets(properties.sheetId,protectedRanges.range)"})
+        for aba in meta.get("sheets", []):
+            if aba["properties"]["sheetId"] == ws.id and aba.get("protectedRanges"):
+                return False
+        self.sh.batch_update({"requests": [{"addProtectedRange": {"protectedRange": {
+            "range": {"sheetId": ws.id}, "warningOnly": False,
+            "description": "Editada só pelo bot (/aprovador, Alto Comando e RH)",
+            "editors": {"users": [email_robo]}}}}]})
+        return True
+
+    # ----- bans -----
     def salvar_ban(self, user_id, ate_iso, nome):
         self._aba("Bot_Bans", ["ID Discord", "Desbanir em (ISO)", "Nome"]).append_row([str(user_id), ate_iso, nome])
 
@@ -196,46 +280,86 @@ class Planilha:
     def apagar_ban(self, linha):
         self._aba("Bot_Bans", ["ID Discord", "Desbanir em (ISO)", "Nome"]).delete_rows(linha)
 
-    # ---------- fase 2 ----------
-    def set_status(self, linha, status):
-        self.ws.update_cell(linha, C_STATUS, status)
-
-    def punicao_marcada(self, linha, nivel):
-        v = self.ws.cell(linha, C_PUNICAO[0] + (nivel - 1), value_render_option="UNFORMATTED_VALUE").value
-        return str(v).strip().upper() in ("TRUE", "VERDADEIRO", "1")
-
+    # ----- advertencias -----
     def log_advertencia(self, id_, nome, nivel, motivo, quem):
         ws = self._aba("Bot_Advertencias", ["Data", "ID", "Nome", "Nível", "Motivo", "Aplicada por"])
         ws.append_row([datetime.now(BR).strftime("%d/%m/%Y %H:%M"), str(id_), nome, nivel, motivo, quem],
                       value_input_option="USER_ENTERED")
 
+    # ----- ausencias: PENDENTE -> (RH avalia) -> ATIVA / RECUSADA; ATIVA -> ENCERRADA; PENDENTE vencida -> EXPIRADA
+    def _aus(self):
+        return self._aba("Bot_Ausencias", CAB_AUSENCIAS)
+
     def nova_ausencia(self, id_, nome, ate_iso, motivo):
-        """Cria a ausencia e devolve o numero do protocolo."""
-        ws = self._aba("Bot_Ausencias", ["Protocolo", "ID", "Nome", "Até (ISO)", "Motivo", "Status"])
+        """Cria o pedido de ausencia (PENDENTE) e devolve o numero do protocolo."""
+        ws = self._aus()
         protocolo = len(ws.get_all_values())  # cabecalho conta como 1 => primeiro protocolo = 1
-        ws.append_row([protocolo, str(id_), nome, ate_iso, motivo, "ATIVA"])
+        ws.append_row([protocolo, str(id_), nome, ate_iso, motivo, "PENDENTE", ""])
         return protocolo
 
-    def ausencias_vencidas(self):
-        """[(linha_na_aba, protocolo, id)] das ausencias ATIVAS cujo prazo acabou."""
-        ws = self._aba("Bot_Ausencias", ["Protocolo", "ID", "Nome", "Até (ISO)", "Motivo", "Status"])
+    def ausencia(self, protocolo):
+        """(linha_na_aba, {id, nome, ate, status}) ou (None, None)."""
+        for k, r in enumerate(self._aus().get_all_values()[1:], start=2):
+            r = r + [""] * (7 - len(r))
+            if r[0].strip() == str(protocolo):
+                return k, {"id": r[1].strip(), "nome": r[2], "ate": r[3], "status": r[5].strip().upper()}
+        return None, None
+
+    def set_status_ausencia(self, linha_aba, status, quem=None):
+        ws = self._aus()
+        ws.update_cell(linha_aba, 6, status)
+        if quem is not None:
+            ws.update_cell(linha_aba, 7, quem)
+
+    def _ausencias_vencidas(self, status):
         agora, saida = datetime.now(timezone.utc), []
-        for k, r in enumerate(ws.get_all_values()[1:], start=2):
+        for k, r in enumerate(self._aus().get_all_values()[1:], start=2):
             try:
-                if r[5].strip().upper() == "ATIVA" and datetime.fromisoformat(r[3]) <= agora:
+                if r[5].strip().upper() == status and datetime.fromisoformat(r[3]) <= agora:
                     saida.append((k, r[0], r[1]))
             except (IndexError, ValueError):
                 continue
         return saida
 
+    def ausencias_vencidas(self):
+        """[(linha_na_aba, protocolo, id)] das ausencias ATIVAS cujo prazo acabou."""
+        return self._ausencias_vencidas("ATIVA")
+
+    def pedidos_ausencia_vencidos(self):
+        """Pedidos que ninguem avaliou ate o fim do prazo."""
+        return self._ausencias_vencidas("PENDENTE")
+
     def encerrar_ausencia(self, linha_aba):
-        ws = self._aba("Bot_Ausencias", ["Protocolo", "ID", "Nome", "Até (ISO)", "Motivo", "Status"])
-        ws.update_cell(linha_aba, 6, "ENCERRADA")
+        self.set_status_ausencia(linha_aba, "ENCERRADA")
 
     def ausencia_ativa(self, id_):
-        ws = self._aba("Bot_Ausencias", ["Protocolo", "ID", "Nome", "Até (ISO)", "Motivo", "Status"])
-        return any(len(r) > 5 and r[1].strip() == str(id_) and r[5].strip().upper() == "ATIVA"
-                   for r in ws.get_all_values()[1:])
+        """Ja tem ausencia valendo ou esperando avaliacao?"""
+        return any(len(r) > 5 and r[1].strip() == str(id_) and r[5].strip().upper() in ("ATIVA", "PENDENTE")
+                   for r in self._aus().get_all_values()[1:])
 
-    def ids_da_planilha(self):
-        return [str(r[0]).strip() for r in self._linhas() if str(r[2]).strip() and str(r[0]).strip()]
+    # ----- promocoes -----
+    def log_promocao(self, id_, nome, unidade, de, para, motivo, solicitante, aprovador):
+        self._aba("Bot_Promocoes", CAB_PROMOCOES).append_row(
+            [datetime.now(BR).strftime("%d/%m/%Y %H:%M"), str(id_), nome, unidade, de, para, motivo,
+             solicitante, aprovador], value_input_option="USER_ENTERED")
+
+    # ----- apreensoes -----
+    def registrar_apreensao(self, oficiais, descricao, prova, quem, quando_iso):
+        """oficiais = [(id, nome, unidade)]. Uma linha por oficial, todas com o mesmo protocolo."""
+        ws = self._aba("Bot_Apreensoes", CAB_APREENSOES)
+        linhas = ws.get_all_values()[1:]
+        protocolo = max([int(r[0]) for r in linhas if r and str(r[0]).strip().isdigit()] + [0]) + 1
+        for id_, nome, unidade in oficiais:
+            ws.append_row([protocolo, quando_iso, str(id_), nome, unidade, descricao, prova, quem])
+        return protocolo
+
+    def apreensoes_entre(self, inicio, fim):
+        saida = []
+        for r in self._aba("Bot_Apreensoes", CAB_APREENSOES).get_all_values()[1:]:
+            try:
+                quando = datetime.fromisoformat(r[1])
+            except (IndexError, ValueError):
+                continue
+            if inicio <= quando < fim:
+                saida.append({"protocolo": r[0], "id": r[2], "nome": r[3], "unidade": r[4]})
+        return saida

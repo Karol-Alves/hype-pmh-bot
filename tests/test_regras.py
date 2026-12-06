@@ -41,9 +41,42 @@ class T(unittest.TestCase):
     def test_grupo(self):
         self.assertEqual(grupo_bloco("Major", "RPM"), BLOCO_OFICIAIS)
         self.assertEqual(grupo_bloco("3º Sargento", "GRR"), BLOCO_SARGENTOS)
-        self.assertEqual(grupo_bloco("Soldado", "GAT"), BLOCO_RPM)
-        self.assertEqual(grupo_bloco("Cabo", "COTH"), BLOCO_TOR)
-        self.assertEqual(grupo_bloco("Aluno", "GRR"), BLOCO_GRR)
+        self.assertEqual(grupo_bloco("Cabo", "(C) GAT"), BLOCO_SARGENTOS)     # comandante sobe
+        self.assertEqual(grupo_bloco("Soldado", "GAT"), "GAT")
+        self.assertEqual(grupo_bloco("Soldado", "(R) PEN"), "PEN")
+        self.assertEqual(grupo_bloco("Aluno", "GRR"), "GRR")
+
+    def test_hierarquia(self):
+        self.assertEqual(proxima_patente("Aluno"), "Soldado")
+        self.assertEqual(proxima_patente("Soldado"), "Cabo")
+        self.assertEqual(proxima_patente("Cabo"), "3º Sargento")
+        self.assertEqual(proxima_patente("3º Sargento"), "2º Sargento")
+        self.assertIsNone(proxima_patente("Coronel"))
+        self.assertEqual(normalizar_patente("︿ | Soldado "), "Soldado")
+        self.assertEqual(normalizar_patente("★ ★ | 1º Tenente"), "1º Tenente")
+        self.assertEqual(normalizar_patente("△ | Subtenente"), "Subtenente")
+
+    def test_identificar_blocos(self):
+        L = lambda n, u: ["1", "", n, "", "x", "", u]
+        linhas = [L("a", "Comando-Geral"), [], L("b", "(C) TOR"), [], L("c", "RPM"), L("d", "(C) RPM"),
+                  [], [], L("e", "(R) PEN"), L("f", "PEN"), [], L("g", "GAT")]
+        b = identificar_blocos(linhas)
+        self.assertEqual(b, {"OFICIAIS": (7, 7), "SARGENTOS": (9, 9), "RPM": (11, 12), "PEN": (15, 16),
+                             "GAT": (18, 18)})
+        self.assertEqual(bloco_destino(b, "COTH"), None)
+        self.assertEqual(bloco_destino(dict(b, TOR=(1, 2)), "COTH"), (1, 2))
+
+    def test_ranking(self):
+        regs = [{"protocolo": "1", "id": "5", "nome": "Edu", "unidade": "RPM"},
+                {"protocolo": "1", "id": "5", "nome": "Edu", "unidade": "RPM"},     # repetido nao conta 2x
+                {"protocolo": "2", "id": "5", "nome": "Edu", "unidade": "RPM"},
+                {"protocolo": "2", "id": "6", "nome": "Ana", "unidade": "(C) RPM"},
+                {"protocolo": "3", "id": "8", "nome": "Gil", "unidade": "TOR"}]
+        self.assertEqual(ranking_por_unidade(regs),
+                         {"RPM": [("Edu", "5", 2), ("Ana", "6", 1)], "TOR": [("Gil", "8", 1)]})
+        from datetime import datetime
+        ini, fim = semana_de(datetime(2026, 12, 9, 15, 30))   # quarta
+        self.assertEqual((ini.day, ini.weekday(), fim.day, ini.hour), (7, 0, 14, 0))
 
     def test_blocos(self):
         self.assertEqual(localizar_blocos(["a", "b", "", "c", "", ""]), [(7, 8), (10, 10)])

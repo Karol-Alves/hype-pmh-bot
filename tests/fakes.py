@@ -24,6 +24,7 @@ def instalar_discord():
     class Guild: pass
     class Role: pass
     class Interaction: pass
+    class Attachment: pass
     class SelectOption:
         def __init__(self, label, description=None): self.label, self.description = label, description
     class ButtonStyle:
@@ -106,7 +107,7 @@ def instalar_discord():
     tasks = types.SimpleNamespace(loop=lambda **k: (lambda f: Loop(f)))
 
     for k, v in dict(Forbidden=Forbidden, NotFound=NotFound, Object=Object, Member=Member, Guild=Guild,
-                     Role=Role, Interaction=Interaction, SelectOption=SelectOption, ButtonStyle=ButtonStyle,
+                     Role=Role, Interaction=Interaction, Attachment=Attachment, SelectOption=SelectOption, ButtonStyle=ButtonStyle,
                      Color=Color, AllowedMentions=AllowedMentions, Intents=Intents, Embed=Embed,
                      Client=Client, ui=ui, app_commands=app_commands).items():
         setattr(d, k, v)
@@ -170,6 +171,13 @@ class FakeWS:
     def cell(self, r, c, value_render_option=None): return SimpleNamespace(value=self.g.get((r, c)))
     def update_cell(self, r, c, v): self.g[(r, c)] = v
 
+    def update(self, rng, valores, value_input_option=None):
+        m = re.fullmatch(r"([A-Z]+)(\d+):([A-Z]+)(\d+)", rng)
+        c1, r1 = _col(m[1]), int(m[2])
+        for i, linha in enumerate(valores):
+            for j, v in enumerate(linha):
+                self.g[(r1 + i, c1 + j)] = v
+
     def batch_update(self, itens, value_input_option=None):
         for it in itens:
             m = re.fullmatch(r"([A-Z]+)(\d+)", it["range"])
@@ -210,11 +218,19 @@ class FakeSH:
     def batch_update(self, body):
         self.pedidos.append(body)
         for rq in body["requests"]:
+            if "addProtectedRange" in rq:
+                sid = rq["addProtectedRange"]["protectedRange"]["range"]["sheetId"]
+                for w in self.abas.values():
+                    if w.id == sid:
+                        w.protegida = [rq["addProtectedRange"]["protectedRange"]]
             if "insertDimension" in rq:
                 ws = self.abas["Policia"]
                 ws.inserir_linha(rq["insertDimension"]["range"]["startIndex"] + 1)
 
     def fetch_sheet_metadata(self, params):
+        if "ranges" not in params:
+            return {"sheets": [{"properties": {"sheetId": w.id}, "protectedRanges": getattr(w, "protegida", [])}
+                               for w in self.abas.values()]}
         return {"sheets": [{"data": [{"rowData": [{"values": [{"dataValidation": {
             "condition": {"values": [{"userEnteredValue": o} for o in self.opcoes_patente]}}}]}]}]}]}
 

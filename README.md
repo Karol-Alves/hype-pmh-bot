@@ -1,33 +1,36 @@
 # Bot da Polícia Militar Hype
 
-Fase 1: **registro** (formulário, validação, aprovação RH/Alto Comando) e **/exoneracao**
-(com ou sem BL), gravando direto na planilha. Especificação completa no documento do projeto.
+Registro com aprovação, exoneração, advertências, ausências avaliadas pelo RH, promoções pela hierarquia
+e apreensões com ranking semanal por unidade, tudo gravando direto na planilha
+"Quadro de Oficiais ... 2027 - Filter" (aba `Policia`).
 
-> ⚠️ Nada aqui roda sozinho: o bot só age no Discord depois que você iniciar o processo
-> (passo 5). Teste primeiro em um servidor de teste.
+> ⚠️ Nada aqui roda sozinho: o bot só age no Discord depois que você iniciar o processo.
+> Teste primeiro em um servidor de teste.
 
 ## Comandos
 | Comando | Quem usa | O que faz |
 |---|---|---|
-| botão **Registrar-se** (painel) | qualquer pessoa | formulário → validação → aprovação |
+| botão **Registrar-se** (painel) | qualquer pessoa | formulário → validação → aprovação → linha no bloco certo + cargos + apelido `ID \| Nome` |
 | `/painel_registro` | Alto Comando / RH | posta o botão no canal atual |
-| `/exoneracao pessoa motivo tem_bl [duracao]` | Alto Comando / RH | pede confirmação; sem BL expulsa, com BL bane (`7 D`, `2 M`); remove da planilha e grava na aba Exoneração |
+| `/exoneracao pessoa motivo tem_bl [duracao]` | Alto Comando / RH | pede confirmação; sem BL expulsa, com BL bane (`7 D`, `2 M`); remove da planilha e grava na aba Exoneração (criada se não existir) |
+| `/advertencia pessoa nivel motivo` | Alto Comando / RH | Verbal: só registra (`Bot_Advertencias`). P1/P2: marca o checkbox. **P3: só abre pedido de exoneração**, executado apenas com aprovação humana |
+| `/ausencia tempo motivo` | qualquer policial | vira **pedido**; o RH/Alto Comando clica em *Validar* ou *Recusar*. Só depois de validada a planilha fica `AUSÊNCIA`; volta a `ATIVO` sozinha no fim do prazo. Pedido não avaliado até o fim do prazo expira |
+| `/promocao pessoa motivo` | comandantes, RH, Alto Comando | só sobe **um degrau** (Aluno → Soldado → Cabo → 3º Sargento → ...), exige os 4 cursos básicos (A.B, A.C, M.D, P.N); vai para aprovação; ao aprovar troca a patente (movendo a linha de bloco se precisar), troca o cargo e registra quem pediu e quem aprovou (`Bot_Promocoes`) |
+| `/apreensao foto descricao [oficial2..4]` | qualquer policial | foto obrigatória; dá crédito a todos os oficiais citados (`Bot_Apreensoes`) |
+| `/ranking_apreensoes [atual\|anterior]` | qualquer pessoa | ranking da semana separado por unidade |
+| `/aprovador adicionar\|remover\|listar` | **só** cargos Alto Comando / RH | lista extra de quem pode aprovar cada função (aba `Bot_Config`, trancada para edição manual) |
 
-| `/advertencia pessoa nivel motivo` | Alto Comando / RH | Verbal: só registra (aba `Bot_Advertencias`). P1/P2: marca o checkbox. **P3: só abre um pedido de exoneração**, executado apenas com aprovação humana |
-| `/ausencia tempo motivo` | qualquer policial | marca AUSENTE na planilha (protocolo na aba `Bot_Ausencias`) e volta para ATIVO sozinho no fim do prazo |
+Rotinas automáticas: desbanimento (5 min), fim de ausência (15 min), conferência diária do cargo Polícia x planilha
+(só relatório) e ranking de apreensões toda segunda às 00:05.
 
-Rotinas automáticas: desbanimento (5 min), fim de ausência (15 min) e **conferência diária** do cargo Polícia x planilha
-(só relatório, não altera nada; roda também uma vez ao ligar o bot).
-
-Desbanimento automático a cada 5 min (aba `Bot_Bans`). Aprovadores extras por ID: aba `Bot_Config`
-(coluna A = `registro`, `exoneracao` ou `todas`; coluna B = ID do Discord).
+Os canais podem ser configurados pelo **ID ou pelo nome** (`CHANNEL_APROVACAO_ID=aprovacoes-bot`).
 
 ## Passo a passo
 1. **Discord Developer Portal**: crie o app e o bot, copie o token, ative *Server Members Intent*.
    Convide com os escopos `bot` e `applications.commands` e as permissões *Manage Roles, Manage Nicknames,
    Kick Members, Ban Members, Send Messages, Embed Links*. O cargo do bot deve ficar **acima** dos cargos que ele dá/remove.
 2. **Google**: ative a Google Sheets API, crie uma *conta de serviço*, baixe a chave JSON e
-   compartilhe a planilha com o e-mail dela (Editor). Converta a chave: `base64 -w0 chave.json`.
+   compartilhe a planilha com o e-mail dela (Editor). Cole o conteúdo do JSON em `GOOGLE_CREDENTIALS_JSON` (ou o base64 em `GOOGLE_CREDENTIALS_B64`).
 3. **Deploy (Railway)**: *New Project → Deploy from GitHub repo*. Em *Variables* coloque as do `.env.example`
    (token, IDs de servidor/canais — `CHANNEL_AUSENCIAS_LOG_ID` e `CHANNEL_CONFERENCIA_ID` são opcionais — `SHEET_ID`, `GOOGLE_CREDENTIALS_B64`). Tipo de serviço: worker (usa o `Procfile`).
    No Render, use o `render.yaml` (Background Worker).
@@ -46,11 +49,10 @@ Desbanimento automático a cada 5 min (aba `Bot_Bans`). Aprovadores extras por I
 - Nada vai ao ar sem a sua aprovação.
 
 ## Status
-- ✅ Regras puras testadas (`bot/regras.py`).
-- ✅ Testes automatizados com dublês (rodam no GitHub Actions). ⚠️ Teste real com Discord e Google Sheets ainda pendente.
-- ⚠️ Aba *Exoneração*: colunas detectadas pelo cabeçalho; confirmar no primeiro teste.
-- ✅ Fase 2 escrita (branch `fase-2-advertencia-ausencias`): `/advertencia`, `/ausencia`, conferência diária. Não testada de ponta a ponta.
-- 🔜 Fases seguintes: `/promocao`, `/apreensao` e ranking.
+- ✅ Testes automatizados com dublês (rodam no GitHub Actions). ⚠️ Teste real com Discord e Google ainda pendente.
+- ✅ Colunas atualizadas para o layout de dez/2026 (ID na C, Nome na E, Patente na G, Unidade na I...).
+- ✅ Blocos achados pelo conteúdo (Oficiais, Comandantes/Sargentos, RPM, PEN, TOR, GRR, GAT).
+- ⚠️ Decisão pendente: dar/tirar os cargos *Punição 1* e *Punição 2* no Discord junto com P1/P2.
 
 ## Desenvolvimento
 ```

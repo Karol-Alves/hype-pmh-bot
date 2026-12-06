@@ -10,9 +10,21 @@ UNIDADES_REGISTRO = ["RPM", "TOR", "GRR", "GAT", "COTH"]
 SUBDIVISAO_DE = {"GAT": "RPM", "COTH": "TOR"}
 PARTICULAS = {"de", "da", "do", "das", "dos", "di", "e"}
 
-# Blocos da aba Policia, na ordem em que aparecem
-BLOCO_OFICIAIS, BLOCO_SARGENTOS, BLOCO_RPM, BLOCO_TOR, BLOCO_GRR = range(5)
-_BLOCO_UNIDADE = {"RPM": BLOCO_RPM, "TOR": BLOCO_TOR, "GRR": BLOCO_GRR}
+# Blocos da aba Policia. Os dois primeiros sao fixos (oficiais; comandantes e sargentos);
+# os de unidade sao reconhecidos pelo conteudo (RPM, PEN, TOR, GRR, GAT...).
+BLOCO_OFICIAIS, BLOCO_SARGENTOS = "OFICIAIS", "SARGENTOS"
+# unidade sem bloco proprio na planilha cai no bloco da unidade mae
+BLOCO_RESERVA = {"COTH": "TOR", "GAT": "RPM", "PEN": "RPM"}
+CURSOS_BASICOS = 4   # as 4 primeiras colunas de cursos (A.B, A.C, M.D, P.N)
+
+
+def unidade_base(unidade):
+    """'(C) GAT' -> 'GAT'; '(R) PEN' -> 'PEN'."""
+    return re.sub(r"^\s*\([A-Z]\)\s*", "", str(unidade or "")).strip()
+
+
+def eh_comandante(unidade):
+    return str(unidade or "").strip().startswith("(C)")
 
 
 def validar_nome(texto):
@@ -82,14 +94,55 @@ def parse_duracao(texto):
 
 
 def grupo_bloco(patente, unidade):
-    """Bloco da aba Policia onde a linha deve ficar (mesma regra do Apps Script)."""
+    """Bloco da aba Policia onde a linha deve ficar (mesma regra do Apps Script):
+    Coronel..Capitao -> oficiais; Tenentes..Sargentos e qualquer comandante (C) -> bloco de cima;
+    o resto vai para o bloco da propria unidade."""
     i = PATENTES.index(patente)
     if i <= 3:
         return BLOCO_OFICIAIS
-    if i <= 10:
+    if i <= 10 or eh_comandante(unidade):
         return BLOCO_SARGENTOS
-    mae = SUBDIVISAO_DE.get(unidade, unidade)
-    return _BLOCO_UNIDADE.get(mae)
+    return unidade_base(unidade)
+
+
+def proxima_patente(patente):
+    """Promocao segue a hierarquia: so sobe um degrau (Soldado -> Cabo -> 3o Sargento ...)."""
+    i = PATENTES.index(patente)
+    return PATENTES[i - 1] if i > 0 else None
+
+
+def identificar_blocos(linhas, primeira_linha=7):
+    """linhas = [[id, _, nome, _, patente, _, unidade], ...] a partir da linha 7.
+    Devolve {chave: (inicio, fim)}: o 1o bloco e OFICIAIS, o 2o SARGENTOS e os demais
+    levam o nome da unidade mais comum dentro deles."""
+    nomes = [(r[2] if len(r) > 2 else "") for r in linhas]
+    res = {}
+    for k, (ini, fim) in enumerate(localizar_blocos(nomes, primeira_linha)):
+        if k == 0:
+            chave = BLOCO_OFICIAIS
+        elif k == 1:
+            chave = BLOCO_SARGENTOS
+        else:
+            cont = {}
+            for r in linhas[ini - primeira_linha:fim - primeira_linha + 1]:
+                u = unidade_base(r[6] if len(r) > 6 else "")
+                if u:
+                    cont[u] = cont.get(u, 0) + 1
+            if not cont:
+                continue
+            chave = max(cont, key=cont.get)
+        res.setdefault(chave, (ini, fim))
+    return res
+
+
+def bloco_destino(blocos, chave):
+    """Bloco que existe na planilha para a chave (usa a unidade mae se a unidade nao tem bloco)."""
+    if chave in blocos:
+        return blocos[chave]
+    reserva = BLOCO_RESERVA.get(chave)
+    if reserva in blocos:
+        return blocos[reserva]
+    return None
 
 
 def localizar_blocos(nomes, primeira_linha=7):
@@ -114,3 +167,27 @@ def comparar_ids(ids_discord, ids_planilha):
 
 
 NIVEIS_ADVERTENCIA = ["Verbal", "P1", "P2", "P3"]
+
+
+# ---------------- apreensoes ----------------
+def semana_de(momento):
+    """(inicio, fim) da semana (segunda 00:00 ate a segunda seguinte) que contem `momento`."""
+    ini = (momento - timedelta(days=momento.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+    return ini, ini + timedelta(days=7)
+
+
+def ranking_por_unidade(registros):
+    """registros = [{'protocolo','id','nome','unidade'}...].
+    Devolve {unidade: [(nome, id, qtd), ...]} do maior para o menor; cada apreensao conta 1 por oficial."""
+    vistos, cont, nomes = set(), {}, {}
+    for r in registros:
+        chave = (str(r["protocolo"]), str(r["id"]))
+        if chave in vistos:
+            continue
+        vistos.add(chave)
+        u = unidade_base(r["unidade"]) or "Sem unidade"
+        cont.setdefault(u, {})
+        cont[u][str(r["id"])] = cont[u].get(str(r["id"]), 0) + 1
+        nomes[str(r["id"])] = r["nome"]
+    return {u: sorted(((nomes[i], i, q) for i, q in d.items()), key=lambda x: (-x[2], x[0].lower()))
+            for u, d in sorted(cont.items())}
