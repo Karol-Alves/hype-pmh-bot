@@ -176,9 +176,9 @@ class TestRegistro(Base):
                          ("Lucas Alves", "40", "Soldado", "GAT"))
         self.assertEqual(emb.footer.text, "uid:901")
 
-    def pedido(self, id_="40"):
+    def pedido(self, id_="40", unidade="RPM"):
         emb = main.discord.Embed(title="Pedido de registro")
-        for k, v in (("Nome", "Lucas Alves"), ("ID", id_), ("Patente", "Cabo"), ("Unidade", "RPM"), ("Usuário", "<@901>")):
+        for k, v in (("Nome", "Lucas Alves"), ("ID", id_), ("Patente", "Cabo"), ("Unidade", unidade), ("Usuário", "<@901>")):
             emb.add_field(k, v)
         emb.set_footer(f"uid:901")
         msg = NS(id=555, embeds=[emb], edit=AsyncMock())
@@ -220,7 +220,16 @@ class TestRegistro(Base):
         self.assertNotIn("Comando - GAT", nomes)
 
     def test_painel_sem_coth(self):
-        self.assertEqual(main.regras.UNIDADES_REGISTRO, ["RPM", "TOR", "GRR", "GAT"])
+        self.assertEqual(main.regras.UNIDADES_REGISTRO, ["RPM", "TOR", "GRR", "GAT", "PENAL"])
+
+    async def test_aprovar_penal_grava_pen_e_da_cargo_penal(self):
+        self.g.roles.append(role("PENAL"))
+        alvo = membro(901); self.g.members[901] = alvo
+        i = inter(self.admin, self.g); i.message = self.pedido(unidade="PENAL")
+        await main.AprovacaoView().aprovar(i, None)
+        ins = [c for c in self.plan.chamadas if c[0] == "inserir"][0]
+        self.assertEqual(ins[-1], "PEN")
+        self.assertIn("PENAL", [r.name for r in alvo.add_roles.call_args.args])
 
     async def test_recusar(self):
         i = inter(self.admin); i.message = self.pedido()
