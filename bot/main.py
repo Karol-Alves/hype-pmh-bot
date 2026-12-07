@@ -176,6 +176,7 @@ def canal_de(chave, guild=None):
             "aprovacao": config.CH_APROVACAO,
             "exoneracoes": config.CH_EXONERACOES,
             "ausencias": config.CH_AUSENCIAS or config.CH_APROVACAO,
+            "ausencias_publico": config.CH_REGISTRAR_AUSENCIA,
             "conferencia": config.CH_CONFERENCIA,
             "apreensoes": config.CH_APREENSOES,
             "ranking": config.CH_RANKING or config.CH_APREENSOES,
@@ -807,6 +808,28 @@ class PedirAusenciaView(BaseView):
         await i.response.send_modal(AusenciaModal())
 
 
+async def publicar_ausencia(i: discord.Interaction, pedido: discord.Embed, aus, uid):
+    """Ausência validada: posta no #registrar-ausência para todos verem. Nunca quebra a validação."""
+    try:
+        ch = canal_de("ausencias_publico", i.guild)
+        if ch is None:
+            return log.warning("canal registrar-ausencia nao encontrado")
+        c = _campos(pedido)
+        volta = datetime.fromisoformat(aus["ate"])
+        pub = discord.Embed(title="🗓️ Ausência registrada", color=discord.Color.green(),
+                            timestamp=datetime.now(timezone.utc))
+        pub.add_field(name="Policial", value=f"<@{uid}>" if uid else c.get("Nome", "-"))
+        pub.add_field(name="ID", value=aus.get("id") or c.get("ID", "-"))
+        pub.add_field(name="Nome", value=aus.get("nome") or c.get("Nome", "-"))
+        pub.add_field(name="Tempo", value=(c.get("Tempo") or "-").split(" (")[0])
+        pub.add_field(name="Volta em", value=f"{volta.astimezone(BR):%d/%m/%Y}")
+        pub.add_field(name="Motivo", value=c.get("Motivo", "-"), inline=False)
+        pub.set_footer(text=f"Validada por {i.user.display_name}")
+        await ch.send(embed=pub, allowed_mentions=SEM_MENCAO)
+    except Exception:  # noqa
+        log.exception("nao consegui publicar a ausencia")
+
+
 class AusenciaView(BaseView):
     def __init__(self):
         super().__init__(timeout=None)
@@ -826,6 +849,7 @@ class AusenciaView(BaseView):
                 return await i.followup.send(f"Esse pedido não está mais pendente ({aus and aus['status']}).",
                                              ephemeral=True)
             quem = i.user.display_name
+            publicar = False
             if not valida:
                 await asyncio.to_thread(plan.set_status_ausencia, linha_aba, "RECUSADA", quem)
                 emb.color = discord.Color.red()
@@ -842,8 +866,11 @@ class AusenciaView(BaseView):
                 emb.color = discord.Color.green()
                 txt = f"✅ Validada por {i.user.mention}" + ("" if linha else " (⚠️ ID não achado na planilha)")
                 aviso = f"✅ Sua ausência #{proto} foi validada. Na volta, o status muda sozinho para ATIVO."
+                publicar = True
             emb.add_field(name="Resultado", value=txt, inline=False)
             await i.message.edit(embed=emb, view=None)
+            if publicar:
+                await publicar_ausencia(i, emb, aus, uid)
             if motivo:
                 await i.followup.send("Pedido recusado.", ephemeral=True)
             if aviso and uid:
@@ -1968,7 +1995,7 @@ CARGOS_TESTE = ["Alto Comando", "RH", "GIP", "Punição 1", "Punição 2", "Coma
                 "RPM", "TOR", "GRR", "GAT", "PENAL", config.POLICIA_ROLE_NAME]
 CANAIS_TESTE = ["registro", "solicitar-promocao", "aprovacoes-bot", "exoneracoes", "advertencias", "promocoes",
                 "rebaixamento",
-                "registro-apreensao", "logs-ausencia"]
+                "registro-apreensao", "logs-ausencia", "registrar-ausencia"]
 
 
 @bot.tree.command(name="configurar_teste", description="Cria os cargos e canais do bot no servidor de TESTE")

@@ -372,11 +372,20 @@ class TestAusenciaERotinas(Base):
         i = inter(self.comum, self.g); i.message = self.msg_aus()
         await main.AusenciaView().validar(i, None)
         self.assertEqual(self.plan.chamadas, [])                               # policial comum nao avalia
+        self.c_pub = canal(); self.c_pub.name = "🗓️・registrar-ausência"
+        self.g.text_channels = [self.c_pub]
         i = inter(self.admin, self.g); i.message = self.msg_aus()
+        i.message.embeds[0].add_field(name="Tempo", value="3 dias (até x)")
         await main.AusenciaView().validar(i, None)
         self.assertIn(("status", 13, "AUSÊNCIA"), self.plan.chamadas)
         self.assertIn(("status_aus", 4, "ATIVA"), self.plan.chamadas)
         i.message.edit.assert_awaited()
+        pub = self.c_pub.send.call_args.kwargs["embed"]             # todos veem no #registrar-ausência
+        self.assertEqual(pub.title, "🗓️ Ausência registrada")
+        c = {f.name: f.value for f in pub.fields}
+        self.assertEqual(c["Policial"], "<@901>")
+        self.assertEqual(c["ID"], "5")
+        self.assertEqual(c["Tempo"], "3 dias")
 
     async def test_rh_recusa_nao_mexe_na_planilha(self):
         futuro = (main.datetime.now(main.timezone.utc) + main.timedelta(days=3)).isoformat()

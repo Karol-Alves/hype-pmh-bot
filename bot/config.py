@@ -23,6 +23,7 @@ CH_REGISTRO = _canal("CHANNEL_REGISTRO_ID")
 CH_APROVACAO = _canal("CHANNEL_APROVACAO_ID")
 CH_EXONERACOES = _canal("CHANNEL_EXONERACOES_ID")
 CH_AUSENCIAS = _canal("CHANNEL_AUSENCIAS_LOG_ID")      # opcional (padrao: canal de aprovacao)
+CH_REGISTRAR_AUSENCIA = _canal("CHANNEL_REGISTRAR_AUSENCIA_ID")  # onde todos veem as ausencias validadas
 CH_CONFERENCIA = _canal("CHANNEL_CONFERENCIA_ID", 1579352056811098232)  # canal so da conferencia diaria
 CH_APREENSOES = _canal("CHANNEL_APREENSOES_ID")        # opcional: onde o bot reposta a foto da apreensao
 CH_RANKING = _canal("CHANNEL_RANKING_ID")              # opcional (padrao: canal de apreensoes)
@@ -36,7 +37,7 @@ PREFIXO_TESTE = os.getenv("PREFIXO_TESTE", "Teste_")
 # nomes padrao dos canais (usados no servidor de teste, e no principal quando a variavel do canal esta vazia)
 NOMES_CANAIS = {
     "registro": "registro", "aprovacao": "aprovacoes-bot", "exoneracoes": "exoneracoes",
-    "ausencias": "logs-ausencia", "conferencia": "aprovacoes-bot", "apreensoes": "registro-apreensao",
+    "ausencias": "logs-ausencia", "ausencias_publico": "registrar-ausencia", "conferencia": "aprovacoes-bot", "apreensoes": "registro-apreensao",
     "ranking": "registro-apreensao", "advertencias": "advertencias", "promocoes": "promocoes",
     "rebaixamentos": "rebaixamento",
 }
