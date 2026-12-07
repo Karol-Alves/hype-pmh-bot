@@ -55,6 +55,7 @@ class FakePlan:
     def ausencias_vencidas(self): return self.ausentes_vencidas if hasattr(self, "ausentes_vencidas") else []
     def encerrar_ausencia(self, l): self._r("encerrar", l)
     def ids_da_planilha(self): return ["5", "77"]
+    def nomes_por_id(self): return {"5": "Edu Eps", "77": "Sete Sete"}
     # ausencia com avaliacao
     def ausencia(self, proto): return self.aus.get(str(proto), (None, None))
     def set_status_ausencia(self, l, st, quem=None): self._r("status_aus", l, st)
@@ -424,9 +425,10 @@ class TestAusenciaERotinas(Base):
                          membro(4, "CMP | Trufa", [role("HYPE | STAFF")]), membro(6, "101 | Staff Um", [role("HYPE | STAFF")])]
         self.g.roles[0].members = cargo_membros
         await main.conferencia_diaria.coro()
-        txt = self.c_aprov.send.call_args.args[0]
-        self.assertIn("(9)", txt); self.assertIn("77", txt); self.assertIn("<@3>", txt)
-        self.assertNotIn("<@4>", txt); self.assertNotIn("(101)", txt)     # staff fica de fora
+        emb = self.c_aprov.send.call_args.kwargs["embed"]
+        txt = "\n".join(f"{f.name}\n{f.value}" for f in emb.fields)
+        self.assertIn("<@2> · ID 9", txt); self.assertIn("77 | Sete Sete", txt); self.assertIn("<@3>", txt)
+        self.assertNotIn("<@4>", txt); self.assertNotIn("ID 101", txt)     # staff fica de fora
 
 
 class TestCanalPorNome(Base):

@@ -176,7 +176,7 @@ def canal_de(chave, guild=None):
             "aprovacao": config.CH_APROVACAO,
             "exoneracoes": config.CH_EXONERACOES,
             "ausencias": config.CH_AUSENCIAS or config.CH_APROVACAO,
-            "conferencia": config.CH_CONFERENCIA or config.CH_APROVACAO,
+            "conferencia": config.CH_CONFERENCIA,
             "apreensoes": config.CH_APREENSOES,
             "ranking": config.CH_RANKING or config.CH_APREENSOES,
             "advertencias": config.CH_ADVERTENCIAS,
@@ -184,7 +184,10 @@ def canal_de(chave, guild=None):
             "rebaixamentos": None,
         }.get(chave)
         achado = canal(ref, guild) if ref is not None else None
-        return achado or canal(config.NOMES_CANAIS.get(chave), guild)
+        achado = achado or canal(config.NOMES_CANAIS.get(chave), guild)
+        if achado is None and chave == "conferencia":
+            return canal_de("aprovacao", guild)
+        return achado
     return canal(config.NOMES_CANAIS.get(chave), guild)
 
 
@@ -825,6 +828,31 @@ async def encerrar_ausencias():
 # =====================================================================
 # conferencia diaria (somente relatorio, nao altera nada) - so no servidor principal
 # =====================================================================
+def _em_campos(emb, titulo, linhas):
+    """Põe a lista em um ou mais campos (cada campo do Discord aceita até 1024 caracteres)."""
+    if not linhas:
+        return
+    pedaco, n = [], 0
+    for ln in ("• " + x for x in linhas):
+        if pedaco and n + len(ln) + 1 > 1000:
+            emb.add_field(name=f"{titulo} ({len(linhas)})", value="\n".join(pedaco), inline=False)
+            titulo, pedaco, n = "↳ continuação", [], 0
+        pedaco.append(ln)
+        n += len(ln) + 1
+    emb.add_field(name=f"{titulo} ({len(linhas)})" if not titulo.startswith("↳") else titulo,
+                  value="\n".join(pedaco), inline=False)
+
+
+def embed_conferencia(sem_planilha, sem_cargo, fora_padrao):
+    emb = discord.Embed(title=f"📋 Conferência diária · {datetime.now(BR):%d/%m/%Y}", color=COR,
+                        description="Comparação entre quem tem o cargo **Polícia** no Discord e a planilha. "
+                                    "Staff fica de fora.")
+    _em_campos(emb, "🔴 Têm o cargo, mas não estão na planilha", sem_planilha)
+    _em_campos(emb, "🟡 Estão na planilha, mas sem o cargo no Discord", sem_cargo)
+    _em_campos(emb, "⚪ Apelido fora do padrão ID | Nome", fora_padrao)
+    return emb
+
+
 def eh_staff(membro) -> bool:
     return any("staff" in r.name.lower() for r in getattr(membro, "roles", []))
 
@@ -848,20 +876,21 @@ async def conferencia_diaria():
             no_discord[id_ or f"sem-id:{m.id}"] = m
         so_d, so_p = regras.comparar_ids([k for k in no_discord if not k.startswith("sem-id")],
                                          await asyncio.to_thread(bot.planilha.ids_da_planilha))
-        sem_id = [m.mention for k, m in no_discord.items() if k.startswith("sem-id")]
+        sem_id = [m for k, m in no_discord.items() if k.startswith("sem-id")]
         if not (so_d or so_p or sem_id):
             return
         ch = canal_de("conferencia", guild)
         if ch:
-            txt = "**📋 Conferência diária (cargo Polícia x planilha)**\n"
-            if so_d:
-                txt += "Têm o cargo mas não estão na planilha: " + ", ".join(
-                    f"{no_discord[k].mention} ({k})" for k in so_d) + "\n"
+            nomes = {}
             if so_p:
-                txt += "Estão na planilha mas não têm o cargo no Discord: " + ", ".join(so_p) + "\n"
-            if sem_id:
-                txt += "Apelido fora do padrão `ID | Nome`: " + ", ".join(sem_id)
-            await ch.send(txt[:1900], allowed_mentions=SEM_MENCAO)
+                try:
+                    nomes = await asyncio.to_thread(bot.planilha.nomes_por_id)
+                except Exception:  # noqa
+                    nomes = {}
+            await ch.send(embed=embed_conferencia(
+                [f"{no_discord[k].mention} · ID {k}" for k in so_d],
+                [f"{k} | {nomes.get(k, '?')}" for k in so_p],
+                [m.mention for m in sem_id]), allowed_mentions=SEM_MENCAO)
     except Exception:  # noqa
         log.exception("erro na conferencia diaria")
 

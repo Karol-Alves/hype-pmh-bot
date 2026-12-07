@@ -97,6 +97,9 @@ class Planilha:
     def cursos_basicos_ok(self, linha):
         return all(self.ler_linha(linha)["cursos"][:regras.CURSOS_BASICOS])
 
+    def nomes_por_id(self):
+        return {str(r[0]).strip(): str(r[2]).strip() for r in self._linhas() if str(r[0]).strip()}
+
     def ids_da_planilha(self):
         return [str(r[0]).strip() for r in self._linhas() if str(r[2]).strip() and str(r[0]).strip()]
 
