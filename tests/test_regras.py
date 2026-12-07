@@ -86,5 +86,21 @@ class T(unittest.TestCase):
         self.assertEqual(comparar_ids({"1", "2", "10"}, {"2", "3"}), (["1", "10"], ["3"]))
 
 
+class TestOrdemPorData(unittest.TestCase):
+    def test_sem_curso_quem_entrou_antes_fica_em_cima(self):
+        from datetime import datetime as dt
+        from bot import regras as r
+        hoje = dt(2026, 12, 7)
+        self.assertLess(r._data_chave(46345, hoje), r._data_chave("07/12", hoje))      # 19/11 serial x texto
+        self.assertLess(r._data_chave("19/11", hoje), r._data_chave("07/12", hoje))
+        self.assertEqual(r._data_chave("07/12", hoje), r._data_chave(46363, hoje))
+        self.assertEqual(r._data_chave("", hoje), (9999, 99, 99))
+        velho = r.chave_ordem("🔰 | Aluno", "RPM", 0, 46345, "Zé Velho")
+        novo = r.chave_ordem("🔰 | Aluno", "RPM", 0, 46363, "Ana Nova")
+        com_curso = r.chave_ordem("🔰 | Aluno", "RPM", 1, 46363, "Bia Curso")
+        self.assertLess(com_curso, velho)
+        self.assertLess(velho, novo)
+
+
 if __name__ == "__main__":
     unittest.main()

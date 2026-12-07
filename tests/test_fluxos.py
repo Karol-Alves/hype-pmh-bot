@@ -545,6 +545,43 @@ class TestApreensao(Base):
         self.assertIn("__RPM__", txt); self.assertIn("__TOR__", txt); self.assertIn("1. Edu (5) - 1", txt)
 
 
+class TestPainelPromocao(Base):
+    resp = {"apreensoes": "17", "tempo": "2 semanas", "mentorias": "", "obs": ""}
+
+    async def test_policial_pede_e_cai_na_aprovacao(self):
+        self.comum.nick = "5 | Edu Eps"
+        i = inter(self.comum, self.g)
+        await main.enviar_solicitacao_promocao(i, self.resp)
+        emb = self.c_aprov.send.call_args.kwargs["embed"]
+        c = {f.name: f.value for f in emb.fields}
+        self.assertEqual((c["De"], c["Para"], c["Apreensões (informadas)"]), ("Soldado", "Cabo", "17"))
+        self.assertIsInstance(self.c_aprov.send.call_args.kwargs["view"], main.PromocaoView)
+        self.assertEqual(emb.footer.text, "promo:901|sol:901")
+
+    async def test_sem_cursos_basicos_nao_envia(self):
+        self.comum.nick = "5 | Edu Eps"
+        self.plan.linha_info["cursos"] = [True, False, True, False, True, True]
+        i = inter(self.comum, self.g)
+        await main.enviar_solicitacao_promocao(i, self.resp)
+        self.assertIn("A.C, P.N", i.followup.send.call_args.args[0])
+        self.assertEqual(self.c_aprov.send.await_count, 0)
+
+    async def test_sargento_nao_pede(self):
+        self.comum.nick = "5 | Edu Eps"
+        self.plan.linha_info["patente"] = "3º Sargento"
+        i = inter(self.comum, self.g)
+        await main.enviar_solicitacao_promocao(i, self.resp)
+        self.assertIn("indicação do Comando", i.followup.send.call_args.args[0])
+
+    async def test_botao_sem_registro(self):
+        i = inter(membro(77, "Sem Id"), self.g)
+        await main.SolicitarPromocaoView().solicitar(i, None)
+        self.assertIn("registro", i.response.send_message.call_args.args[0])
+        i = inter(membro(5, "5 | Edu Eps"), self.g)
+        await main.SolicitarPromocaoView().solicitar(i, None)
+        self.assertIsInstance(i.response.send_modal.call_args.args[0], main.SolicitarPromocaoModal)
+
+
 class TestAjudaEFicha(Base):
     async def test_ajuda(self):
         i = inter(self.comum, self.g)

@@ -51,7 +51,8 @@ class HypeBot(discord.Client):
                 Planilha, config.SHEET_ID, cred, config.ABA_TESTE, config.PREFIXO_TESTE, "Policia")
         except Exception:  # noqa  (sem modo de teste o bot continua funcionando no servidor principal)
             log.exception("nao consegui preparar a aba de teste")
-        for v in (RegistroView(), AprovacaoView(), ExoneracaoP3View(), AusenciaView(), PromocaoView()):
+        for v in (RegistroView(), AprovacaoView(), ExoneracaoP3View(), AusenciaView(), PromocaoView(),
+                  SolicitarPromocaoView()):
             self.add_view(v)
         if config.email_robo():
             try:
@@ -1011,6 +1012,8 @@ class PromocaoView(BaseView):
                           inline=False)
             await msg.edit(embed=emb, view=None)
             await i2.response.send_message("Pedido recusado.", ephemeral=True)
+            uid = int(emb.footer.text.split("|")[0].split(":")[1])
+            await avisar_dm(i2.guild, uid, f"❌ Seu pedido de promoção foi recusado.\n**Motivo:** {motivo}")
         await i.response.send_modal(MotivoModal(concluir))
 
 
@@ -1170,6 +1173,8 @@ AJUDA = [
         ("/ausencia", "Informe quantos **dias** vai ficar fora e o motivo. O RH valida e a planilha muda para "
          "AUSÊNCIA; na volta, ela volta sozinha para ATIVO."),
         ("/minha_ficha", "Mostra sua patente, unidade, cursos, apreensões e o que falta para subir."),
+        ("Solicitar promoção (botão)", "Cumpriu os requisitos? Clique no botão do painel de promoção e preencha. "
+         "Vale de Aluno até Cabo; acima disso é por indicação do Comando."),
     ]),
     ("🎖️ Comandantes", [
         ("/promocao", "Pede a promoção de alguém para a próxima patente (exige os 4 cursos básicos). Vai para o RH "
@@ -1182,7 +1187,8 @@ AJUDA = [
         ("/exoneracao", "Tira da planilha e expulsa (ou bane por um tempo, se tiver BL). Pede confirmação antes."),
         ("/ranking_apreensoes", "Ranking da semana por unidade."),
         ("/aprovador", "Libera alguém sem cargo de RH / Alto Comando para aprovar pedidos."),
-        ("/painel_registro", "Posta o botão de registro no canal em que você estiver."),
+        ("/painel_registro e /painel_promocao", "Postam o botão de registro ou o de pedir promoção no canal em que "
+         "você estiver (o painel antigo é apagado)."),
     ]),
 ]
 
@@ -1208,15 +1214,15 @@ def embed_painel():
                                      "cidade) e seu **ID**. Depois escolha a patente e a unidade.")
 
 
-async def apagar_paineis_antigos(ch):
-    """Apaga os painéis de registro que o próprio bot postou antes neste canal (para não ficar duplicado)."""
+async def apagar_paineis_antigos(ch, marca="Registro - Polícia Militar Hype"):
+    """Apaga os painéis (com `marca` no título) que o próprio bot postou antes neste canal, para não duplicar."""
     apagados = 0
     try:
         async for m in ch.history(limit=100):
             if m.author.id != bot.user.id:
                 continue
             titulo = m.embeds[0].title if m.embeds else ""
-            if "Registro - Polícia Militar Hype" in (titulo or "") or "Registro - Polícia Militar Hype" in (m.content or ""):
+            if marca in (titulo or "") or marca in (m.content or ""):
                 await m.delete()
                 apagados += 1
     except Exception:  # noqa  (sem permissão para ler o histórico: só não apaga)
@@ -1236,12 +1242,107 @@ async def painel_registro(i: discord.Interaction):
 
 
 # =====================================================================
+# painel de promocao: o proprio policial pede o up; o pedido cai no canal de aprovacoes
+# =====================================================================
+PATENTES_AUTO_PEDIDO = ("Aluno", "Soldado", "Cabo")   # acima de Cabo, so por indicacao do Comando
+TITULO_PAINEL_PROMOCAO = "⬆️ Solicitar promoção"
+
+
+def embed_painel_promocao():
+    return discord.Embed(title=TITULO_PAINEL_PROMOCAO, color=COR,
+                         description="Já cumpriu os requisitos da sua patente? Clique em **Solicitar promoção** e "
+                                     "preencha o formulário.\n\n" + "\n".join(
+                                         regras.requisito_proxima(p) for p in PATENTES_AUTO_PEDIDO))
+
+
+class SolicitarPromocaoView(BaseView):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label="Solicitar promoção", emoji="⬆️", style=discord.ButtonStyle.primary,
+                       custom_id="promo:solicitar")
+    async def solicitar(self, i: discord.Interaction, _):
+        if not regras.id_do_apelido(_apelido(i.user)):
+            return await i.response.send_message("❌ Seu apelido precisa estar no padrão `ID | Nome`. Faça o "
+                                                 "registro primeiro.", ephemeral=True)
+        await i.response.send_modal(SolicitarPromocaoModal())
+
+
+class SolicitarPromocaoModal(discord.ui.Modal, title="Solicitar promoção"):
+    apreensoes = discord.ui.TextInput(label="Quantas apreensões você tem?", placeholder="Ex.: 17", max_length=10)
+    tempo = discord.ui.TextInput(label="Há quanto tempo está na PM?", placeholder="Ex.: 2 semanas", max_length=30)
+    mentorias = discord.ui.TextInput(label="Mentorias realizadas (Soldado → Cabo)", required=False,
+                                     placeholder="Deixe em branco se não for o seu caso", max_length=10)
+    obs = discord.ui.TextInput(label="Observações", style=discord.TextStyle.paragraph, required=False,
+                               placeholder="Ex.: funções que você cumpre, quem pode confirmar", max_length=300)
+
+    async def on_submit(self, i: discord.Interaction):
+        await enviar_solicitacao_promocao(i, {
+            "apreensoes": self.apreensoes.value.strip(), "tempo": self.tempo.value.strip(),
+            "mentorias": (self.mentorias.value or "").strip(), "obs": (self.obs.value or "").strip()})
+
+
+async def enviar_solicitacao_promocao(i: discord.Interaction, resp):
+    await i.response.defer(ephemeral=True)
+    id_ = regras.id_do_apelido(_apelido(i.user))
+    plan = P(i.guild)
+    linha = await asyncio.to_thread(plan.buscar_por_id, id_) if id_ else None
+    if not linha:
+        return await i.followup.send("❌ Não achei você na planilha. Fale com o RH.", ephemeral=True)
+    info = await asyncio.to_thread(plan.ler_linha, linha)
+    if info["patente"] not in PATENTES_AUTO_PEDIDO:
+        return await i.followup.send("Acima de Cabo a promoção é por **indicação do Comando**, não por pedido.",
+                                     ephemeral=True)
+    nova = regras.proxima_patente(info["patente"])
+    faltam = [n for n, ok in zip(regras.NOMES_CURSOS[:regras.CURSOS_BASICOS], info["cursos"]) if not ok]
+    if faltam:
+        return await i.followup.send("❌ Para pedir promoção você precisa dos cursos básicos. Faltam: **"
+                                     + ", ".join(faltam) + "**.", ephemeral=True)
+    ch = canal_de("aprovacao", i.guild)
+    if ch is None:
+        return await i.followup.send("❌ Não achei o canal de aprovações. Avise o RH.", ephemeral=True)
+    pelo_bot = len(await asyncio.to_thread(plan.apreensoes_de, id_))
+    emb = discord.Embed(title="⬆️ Pedido de promoção (pedido pelo próprio policial)", color=discord.Color.blurple(),
+                        description=regras.requisito_proxima(info["patente"]),
+                        timestamp=datetime.now(timezone.utc))
+    emb.add_field(name="Pessoa", value=i.user.mention)
+    emb.add_field(name="Nome", value=info["nome"])
+    emb.add_field(name="ID", value=id_)
+    emb.add_field(name="Unidade", value=info["unidade"])
+    emb.add_field(name="De", value=info["patente"])
+    emb.add_field(name="Para", value=nova)
+    emb.add_field(name="Apreensões (informadas)", value=resp["apreensoes"] or "-")
+    emb.add_field(name="Apreensões pelo /apreensao", value=str(pelo_bot))
+    emb.add_field(name="Tempo de PM", value=resp["tempo"] or "-")
+    if resp["mentorias"]:
+        emb.add_field(name="Mentorias", value=resp["mentorias"])
+    emb.add_field(name="Motivo", value=resp["obs"] or "Cumpri os requisitos", inline=False)
+    emb.add_field(name="Solicitante", value=i.user.mention)
+    emb.set_footer(text=f"promo:{i.user.id}|sol:{i.user.id}")
+    await ch.send(embed=emb, view=PromocaoView(), allowed_mentions=SEM_MENCAO)
+    await i.followup.send(f"✅ Pedido enviado: **{info['patente']} → {nova}**. Você recebe uma mensagem no privado "
+                          "quando ele for avaliado.", ephemeral=True)
+
+
+@bot.tree.command(name="painel_promocao", description="Posta o botão para o policial pedir promoção (RH / Alto Comando)")
+async def painel_promocao(i: discord.Interaction):
+    if not await bot.pode_aprovar(i.user, "todas"):
+        return await i.response.send_message("Só o RH e o Alto Comando postam o painel.", ephemeral=True)
+    await i.response.defer(ephemeral=True)
+    apagados = await apagar_paineis_antigos(i.channel, TITULO_PAINEL_PROMOCAO)
+    await i.channel.send(embed=embed_painel_promocao(), view=SolicitarPromocaoView())
+    await i.followup.send("✅ Painel de promoção postado." +
+                          (f" Apaguei {apagados} painel(is) antigo(s)." if apagados else ""), ephemeral=True)
+
+
+
+# =====================================================================
 # /configurar_teste: monta o servidor de teste (cargos e canais que faltam). Nunca roda no servidor da PM.
 # =====================================================================
 CARGOS_TESTE = ["Alto Comando", "RH", "Comando - RPM", "3º Sargento", "Cabo", "Soldado", "Aluno",
                 "RPM", "TOR", "GRR", "GAT", "PENAL", config.POLICIA_ROLE_NAME]
-CANAIS_TESTE = ["registro", "aprovacoes-bot", "exoneracoes", "advertencias", "promocoes", "registro-apreensao",
-                "logs-ausencia"]
+CANAIS_TESTE = ["registro", "solicitar-promocao", "aprovacoes-bot", "exoneracoes", "advertencias", "promocoes",
+                "registro-apreensao", "logs-ausencia"]
 
 
 @bot.tree.command(name="configurar_teste", description="Cria os cargos e canais do bot no servidor de TESTE")
@@ -1279,6 +1380,13 @@ async def configurar_teste(i: discord.Interaction):
             await reg.send(embed=embed_painel(), view=RegistroView())
         except discord.Forbidden:
             falhas.append("postar o painel em #registro")
+    sp = canal("solicitar-promocao", g)
+    if sp is not None:
+        try:
+            await apagar_paineis_antigos(sp, TITULO_PAINEL_PROMOCAO)
+            await sp.send(embed=embed_painel_promocao(), view=SolicitarPromocaoView())
+        except discord.Forbidden:
+            falhas.append("postar o painel em #solicitar-promocao")
     txt = "✅ Servidor de teste pronto." if not falhas else "⚠️ Servidor de teste parcialmente pronto."
     if feitos:
         txt += "\n**Criei:** " + ", ".join(feitos)

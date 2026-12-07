@@ -31,6 +31,11 @@ def _a1(linha, col):
     return gspread.utils.rowcol_to_a1(linha, col)
 
 
+def serial_data(momento):
+    """Data -> numero serial do Google Planilhas (dias desde 30/12/1899)."""
+    return (momento.date() - datetime(1899, 12, 30).date()).days
+
+
 def _bool(v):
     return v is True or str(v).strip().upper() in ("TRUE", "VERDADEIRO", "1")
 
@@ -175,7 +180,7 @@ class Planilha:
         bloco = regras.bloco_destino(self._blocos(), chave)
         if bloco is None:
             raise ValueError("Unidade sem bloco na planilha: %s" % unidade)
-        data = self._data_hoje(bloco[1])
+        data = serial_data(datetime.now(BR))
         txt_patente = self.texto_patente(patente, bloco[1])
         txt_unidade = self.texto_unidade(unidade, bloco[1])
         _, desmarcado = self.valores_caixa(bloco[1])
@@ -184,9 +189,14 @@ class Planilha:
                  (_a1(nova, C_UNIDADE), txt_unidade), (_a1(nova, C_STATUS), STATUS_ATIVO), (_a1(nova, C_DATA), data)]
         for a, b in (C_CURSOS, C_FUNCOES, C_PUNICAO):
             itens += [(_a1(nova, c), desmarcado) for c in range(a, b + 1)]
-        # RAW: grava exatamente o texto (a data fica "07/12" como nas outras linhas e as caixas
-        # recebem o valor do menu delas, "FALSO"; com USER_ENTERED a planilha converteria).
+        # RAW: as caixas recebem o valor do menu delas ("FALSO"). A data vai como DATA de verdade (numero
+        # serial com formato dd/mm), igual as outras linhas; como texto ela ficava fora da ordem.
         self.ws.batch_update([{"range": a, "values": [[v]]} for a, v in itens], value_input_option="RAW")
+        self.sh.batch_update({"requests": [{"repeatCell": {
+            "range": {"sheetId": self.ws.id, "startRowIndex": nova - 1, "endRowIndex": nova,
+                      "startColumnIndex": C_DATA - 1, "endColumnIndex": C_DATA},
+            "cell": {"userEnteredFormat": {"numberFormat": {"type": "DATE", "pattern": 'dd"/"mm'}}},
+            "fields": "userEnteredFormat.numberFormat"}}]})
         try:
             self.ordenar_bloco_da_linha(nova)
         except Exception:  # noqa  (ordenar e conforto; a linha ja esta no bloco certo)
