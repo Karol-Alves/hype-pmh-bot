@@ -52,7 +52,7 @@ class HypeBot(discord.Client):
         except Exception:  # noqa  (sem modo de teste o bot continua funcionando no servidor principal)
             log.exception("nao consegui preparar a aba de teste")
         for v in (RegistroView(), AprovacaoView(), ExoneracaoP3View(), AusenciaView(), PromocaoView(),
-                  SolicitarPromocaoView()):
+                  SolicitarPromocaoView(), CursoView()):
             self.add_view(v)
         if config.email_robo():
             try:
@@ -603,11 +603,12 @@ async def advertencia(i: discord.Interaction, pessoa: discord.Member, nivel: app
         return await i.followup.send(f"✅ Advertência verbal registrada para {nome}.", ephemeral=True)
     if nivel.value in ("P1", "P2"):
         n = int(nivel.value[1])
+        cargo_txt = await dar_cargo_punicao(i.guild, pessoa, n)
         if await asyncio.to_thread(plan.punicao_marcada, linha, n):
             return await i.followup.send(f"⚠️ {nome} já tinha {nivel.value} marcada. A advertência foi registrada, "
-                                         "a planilha ficou como estava.", ephemeral=True)
+                                         "a planilha ficou como estava." + cargo_txt, ephemeral=True)
         await asyncio.to_thread(plan.marcar_punicao, linha, n)
-        return await i.followup.send(f"✅ {nivel.value} marcada na planilha para {nome}.", ephemeral=True)
+        return await i.followup.send(f"✅ {nivel.value} marcada na planilha para {nome}." + cargo_txt, ephemeral=True)
     # P3: so gera pedido, nunca exonera sozinho
     ch = canal_de("aprovacao", i.guild)
     if ch is None:
@@ -624,6 +625,20 @@ async def advertencia(i: discord.Interaction, pessoa: discord.Member, nivel: app
     emb.set_footer(text=f"uid:{pessoa.id}")
     await ch.send(embed=emb, view=ExoneracaoP3View(), allowed_mentions=SEM_MENCAO)
     await i.followup.send("✅ P3 registrada. O pedido de exoneração foi para o canal de aprovações.", ephemeral=True)
+
+
+async def dar_cargo_punicao(guild, pessoa, n):
+    """P1/P2 dão o cargo Punição 1/2 no Discord (o cargo nunca é retirado pelo bot)."""
+    cargo = achar_cargo(guild, f"Punição {n}")
+    if cargo is None:
+        return f"\n⚠️ Não achei o cargo **Punição {n}** no Discord; dê à mão."
+    if cargo in getattr(pessoa, "roles", []):
+        return ""
+    try:
+        await pessoa.add_roles(cargo, reason=f"Advertência P{n}")
+        return f"\n✅ Cargo **{cargo.name}** dado."
+    except discord.Forbidden:
+        return f"\n⚠️ Não consegui dar o cargo **Punição {n}**: o cargo do PMH Bot está abaixo dele."
 
 
 class ExoneracaoP3View(BaseView):
@@ -1186,11 +1201,14 @@ AJUDA = [
     ("🎖️ Comandantes", [
         ("/promocao", "Pede a promoção de alguém para a próxima patente (exige os 4 cursos básicos). Vai para o RH "
          "aprovar."),
+        ("/curso (instrutores GIP)", "Escolha os cursos que aplicou e abra o painel. Os alunos clicam em "
+         "**Participei**; ao clicar em **Finalizar curso**, os cursos são marcados na planilha de todos."),
     ]),
     ("🛡️ RH e Alto Comando", [
         ("Botões nos pedidos", "No canal de aprovações: **Aprovar** faz tudo sozinho (planilha, cargos, apelido); "
          "**Recusar** pede o motivo e avisa a pessoa por mensagem privada."),
-        ("/advertencia", "Verbal só registra. P1 e P2 marcam na planilha. P3 abre um pedido de exoneração."),
+        ("/advertencia", "Verbal só registra. P1 e P2 marcam na planilha e dão o cargo Punição 1 / 2. P3 abre um "
+         "pedido de exoneração."),
         ("/exoneracao", "Tira da planilha e expulsa (ou bane por um tempo, se tiver BL). Pede confirmação antes."),
         ("/ranking_apreensoes", "Ranking da semana por unidade."),
         ("/aprovador", "Libera alguém sem cargo de RH / Alto Comando para aprovar pedidos."),
@@ -1362,9 +1380,154 @@ async def painel_promocao(i: discord.Interaction):
 
 
 # =====================================================================
+# /curso: o instrutor (GIP) abre um painel; os alunos clicam em "Participei"; ao finalizar, a planilha é marcada
+# =====================================================================
+RE_PARTICIPANTE = re.compile(r"<@(\d+)> \((\d+) \| ([^)]*)\)")
+
+
+def eh_instrutor(membro) -> bool:
+    if bot.cargo_aprovador(membro):
+        return True
+    for r in membro.roles:
+        palavras = re.sub(r"[^\w\s]", " ", r.name.lower()).split()
+        if "gip" in palavras:
+            return True
+    return False
+
+
+def _estado_curso(emb):
+    """(instrutor_id, [cursos], {uid: (id, nome)}) guardados no próprio painel (sobrevive a reinícios do bot)."""
+    rodape = emb.footer.text or ""
+    instrutor = int(re.search(r"instr:(\d+)", rodape).group(1))
+    cursos = re.search(r"cursos:([^|]*)", rodape).group(1).split(",")
+    partes = {int(u): (id_, n) for u, id_, n in RE_PARTICIPANTE.findall(emb.description or "")}
+    return instrutor, [c for c in cursos if c], partes
+
+
+def embed_curso(instrutor_id, cursos, partes, fechado=None):
+    lista = "\n".join(f"• <@{u}> ({id_} | {n})" for u, (id_, n) in partes.items())
+    emb = discord.Embed(title="🎓 Curso: " + ", ".join(cursos),
+                        color=discord.Color.light_grey() if fechado else COR,
+                        description=(f"**Instrutor:** <@{instrutor_id}>\n"
+                                     + ("Clique em **Participei** se você fez este curso.\n" if not fechado else "")
+                                     + f"\n**Participantes ({len(partes)}):**\n" + (lista or "_ninguém ainda_")))
+    if fechado:
+        emb.add_field(name="Resultado", value=fechado, inline=False)
+    emb.set_footer(text=f"instr:{instrutor_id}|cursos:{','.join(cursos)}")
+    return emb
+
+
+class CursoView(BaseView):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label="Participei", emoji="🙋", style=discord.ButtonStyle.success, custom_id="curso:entrar")
+    async def entrar(self, i: discord.Interaction, _):
+        instrutor, cursos, partes = _estado_curso(i.message.embeds[0])
+        id_ = regras.id_do_apelido(_apelido(i.user))
+        if not id_:
+            return await i.response.send_message("❌ Seu apelido precisa estar no padrão `ID | Nome`.", ephemeral=True)
+        if i.user.id in partes:
+            return await i.response.send_message("Você já está na lista.", ephemeral=True)
+        partes[i.user.id] = (id_, _nome_do_apelido(_apelido(i.user)))
+        await i.response.edit_message(embed=embed_curso(instrutor, cursos, partes))
+
+    @discord.ui.button(label="Sair da lista", style=discord.ButtonStyle.secondary, custom_id="curso:sair")
+    async def sair(self, i: discord.Interaction, _):
+        instrutor, cursos, partes = _estado_curso(i.message.embeds[0])
+        if i.user.id not in partes:
+            return await i.response.send_message("Você não está na lista.", ephemeral=True)
+        partes.pop(i.user.id)
+        await i.response.edit_message(embed=embed_curso(instrutor, cursos, partes))
+
+    @discord.ui.button(label="Finalizar curso", emoji="✅", style=discord.ButtonStyle.primary, custom_id="curso:finalizar")
+    async def finalizar(self, i: discord.Interaction, _):
+        instrutor, cursos, partes = _estado_curso(i.message.embeds[0])
+        if i.user.id != instrutor and not bot.cargo_aprovador(i.user):
+            return await i.response.send_message("Só o instrutor que abriu o curso (ou RH / Alto Comando) finaliza.",
+                                                 ephemeral=True)
+        if i.message.id in bot._em_andamento:
+            return await i.response.send_message("Já está sendo finalizado, aguarde.", ephemeral=True)
+        bot._em_andamento.add(i.message.id)
+        try:
+            await i.response.defer()
+            plan = P(i.guild)
+            nomes = await asyncio.to_thread(plan.nomes_cursos)
+            indices = [nomes.index(c) for c in cursos if c in nomes]
+            ok, fora = [], []
+            for uid, (id_, nome) in partes.items():
+                linha = await asyncio.to_thread(plan.buscar_por_id, id_)
+                if not linha:
+                    fora.append(f"{id_} | {nome}")
+                    continue
+                await asyncio.to_thread(plan.marcar_cursos, linha, indices)
+                ok.append(id_)
+            for id_ in ok:     # mais cursos marcados muda a ordem dentro do bloco
+                try:
+                    linha = await asyncio.to_thread(plan.buscar_por_id, id_)
+                    if linha:
+                        await asyncio.to_thread(plan.ordenar_bloco_da_linha, linha)
+                except Exception:  # noqa
+                    log.exception("ordenar depois do curso")
+            await asyncio.to_thread(plan.log_curso, cursos, i.user.display_name, ok)
+            res = f"✅ Finalizado por {i.user.mention}: {len(ok)} participante(s) com o curso marcado na planilha."
+            if fora:
+                res += "\n⚠️ Não achei na planilha: " + ", ".join(fora)
+            await i.message.edit(embed=embed_curso(instrutor, cursos, partes, fechado=res), view=None)
+        except Exception as e:  # noqa
+            log.exception("curso")
+            await i.followup.send(msg_erro(e), ephemeral=True)
+        finally:
+            bot._em_andamento.discard(i.message.id)
+
+    @discord.ui.button(label="Cancelar", style=discord.ButtonStyle.danger, custom_id="curso:cancelar")
+    async def cancelar(self, i: discord.Interaction, _):
+        instrutor, cursos, partes = _estado_curso(i.message.embeds[0])
+        if i.user.id != instrutor and not bot.cargo_aprovador(i.user):
+            return await i.response.send_message("Só o instrutor que abriu o curso cancela.", ephemeral=True)
+        await i.response.edit_message(embed=embed_curso(instrutor, cursos, partes,
+                                                        fechado=f"❌ Cancelado por {i.user.mention}. Nada foi marcado."),
+                                      view=None)
+
+
+class EscolhaCursoView(BaseView):
+    def __init__(self, autor_id, nomes):
+        super().__init__(timeout=300)
+        self.autor_id, self.cursos = autor_id, []
+        sel = discord.ui.Select(placeholder="Quais cursos você aplicou?", min_values=1, max_values=len(nomes),
+                                options=[discord.SelectOption(label=n) for n in nomes])
+        sel.callback = self._escolher
+        self.add_item(sel)
+
+    async def _escolher(self, i: discord.Interaction):
+        self.cursos = list(i.data["values"])
+        await i.response.defer()
+
+    @discord.ui.button(label="Abrir painel do curso", emoji="🎓", style=discord.ButtonStyle.success, row=1)
+    async def abrir(self, i: discord.Interaction, _):
+        if not self.cursos:
+            return await i.response.send_message("Escolha o curso (ou os cursos) no menu primeiro.", ephemeral=True)
+        await i.channel.send(embed=embed_curso(self.autor_id, self.cursos, {}), view=CursoView())
+        await i.response.edit_message(content="✅ Painel aberto. Quando todos clicarem em **Participei**, clique em "
+                                              "**Finalizar curso** para marcar na planilha.", view=None)
+
+
+@bot.tree.command(name="curso", description="Abre o painel de um curso para os participantes se marcarem (instrutores GIP)")
+async def curso(i: discord.Interaction):
+    if not eh_instrutor(i.user):
+        return await i.response.send_message("Só instrutores da GIP (ou RH / Alto Comando) abrem cursos.",
+                                             ephemeral=True)
+    await i.response.defer(ephemeral=True)
+    nomes = await asyncio.to_thread(P(i.guild).nomes_cursos)
+    await i.followup.send("Escolha o curso (ou os cursos) que você aplicou e clique em **Abrir painel do curso**.",
+                          view=EscolhaCursoView(i.user.id, nomes), ephemeral=True)
+
+
+
+# =====================================================================
 # /configurar_teste: monta o servidor de teste (cargos e canais que faltam). Nunca roda no servidor da PM.
 # =====================================================================
-CARGOS_TESTE = ["Alto Comando", "RH", "Comando - RPM", "3º Sargento", "Cabo", "Soldado", "Aluno",
+CARGOS_TESTE = ["Alto Comando", "RH", "GIP", "Punição 1", "Punição 2", "Comando - RPM", "3º Sargento", "Cabo", "Soldado", "Aluno",
                 "RPM", "TOR", "GRR", "GAT", "PENAL", config.POLICIA_ROLE_NAME]
 CANAIS_TESTE = ["registro", "solicitar-promocao", "aprovacoes-bot", "exoneracoes", "advertencias", "promocoes",
                 "registro-apreensao", "logs-ausencia"]

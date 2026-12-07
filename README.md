@@ -20,7 +20,8 @@ Digite `/ajuda` no Discord para ver tudo explicado. Resumo:
 | botão **Solicitar promoção** (painel) | Aluno, Soldado e Cabo | o bot confere sozinho: apreensões em que a pessoa foi marcada no #registro-apreensão, dias desde que entrou no servidor e cursos básicos. Não bateu: recusa na hora e diz o que falta. Bateu: vai para aprovação (mentorias e funções o RH confirma) |
 | `/painel_promocao` | RH / Alto Comando | posta o botão de pedir promoção (apaga o painel antigo) |
 | `/promocao pessoa autorizado_por motivo` | comandantes, RH, Alto Comando | sobe um degrau, exige os 4 cursos básicos, vai para aprovação |
-| `/advertencia pessoa nivel motivo` | RH / Alto Comando | Verbal registra; P1/P2 marcam a caixa; P3 abre pedido de exoneração |
+| `/advertencia pessoa nivel motivo` | RH / Alto Comando | Verbal registra; P1/P2 marcam a caixa e dão o cargo Punição 1/2 (nunca retirado); P3 abre pedido de exoneração |
+| `/curso` | instrutores (cargo GIP), RH, Alto Comando | escolhe os cursos aplicados e abre um painel; os alunos clicam em **Participei**; **Finalizar curso** marca os cursos na planilha de todos (aba `Bot_Cursos` guarda o histórico) |
 | `/exoneracao pessoa motivo tem_bl [duracao]` | RH / Alto Comando | confirma, tira da planilha, expulsa ou bane por um tempo |
 | `/ranking_apreensoes` | RH / Alto Comando | ranking da semana por unidade |
 | `/aprovador` | RH / Alto Comando | libera alguém para aprovar pedidos |
