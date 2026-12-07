@@ -51,7 +51,7 @@ class HypeBot(discord.Client):
                 Planilha, config.SHEET_ID, cred, config.ABA_TESTE, config.PREFIXO_TESTE, "Policia")
         except Exception:  # noqa  (sem modo de teste o bot continua funcionando no servidor principal)
             log.exception("nao consegui preparar a aba de teste")
-        for v in (RegistroView(), AprovacaoView(), ExoneracaoP3View(), AusenciaView(), PromocaoView(),
+        for v in (RegistroView(), AprovacaoView(), ExoneracaoP3View(), AusenciaView(), PedirAusenciaView(), PromocaoView(),
                   SolicitarPromocaoView(), CursoView(), RebaixamentoView()):
             self.add_view(v)
         if config.email_robo():
@@ -731,6 +731,22 @@ class ExoneracaoP3View(BaseView):
 @bot.tree.command(name="ausencia", description="Pede uma ausência. O RH avalia antes de valer na planilha")
 @app_commands.describe(dias="Quantos dias vai ficar fora (1 a 60)", motivo="Motivo da ausência")
 async def ausencia(i: discord.Interaction, dias: int, motivo: str):
+    await pedir_ausencia(i, dias, motivo)
+
+
+def eh_policia(membro) -> bool:
+    """Tem o cargo Polícia (ou é RH / Alto Comando)."""
+    if bot.cargo_aprovador(membro):
+        return True
+    alvo = _palavras(config.POLICIA_ROLE_NAME)
+    return any(_palavras(r.name)[-len(alvo):] == alvo for r in getattr(membro, "roles", []))
+
+
+async def pedir_ausencia(i: discord.Interaction, dias, motivo: str):
+    """Usado pelo /ausencia e pelo botão "Pedir ausência" (que funciona mesmo sem permissão de comandos)."""
+    if not eh_policia(i.user):
+        return await i.response.send_message("❌ Só quem tem o cargo **Polícia** pode pedir ausência.",
+                                             ephemeral=True)
     if not isinstance(dias, int) or not 1 <= dias <= 60:
         return await i.response.send_message("❌ Escolha de **1 a 60 dias**. Para mais tempo, fale com o RH.",
                                              ephemeral=True)
@@ -764,6 +780,31 @@ async def ausencia(i: discord.Interaction, dias: int, motivo: str):
     await ch.send(embed=emb, view=AusenciaView(), allowed_mentions=SEM_MENCAO)
     await i.followup.send(f"✅ Pedido de ausência #{proto} enviado ({rot}, até "
                           f"{ate.astimezone(BR):%d/%m}). Ele só vale depois que o RH validar.", ephemeral=True)
+
+
+class AusenciaModal(discord.ui.Modal, title="Pedir ausência"):
+    dias = discord.ui.TextInput(label="Quantos dias vai ficar fora? (1 a 60)", placeholder="Ex.: 3", max_length=2)
+    motivo = discord.ui.TextInput(label="Motivo", style=discord.TextStyle.paragraph, max_length=300,
+                                  placeholder="Ex.: viagem a trabalho")
+
+    async def on_submit(self, i: discord.Interaction):
+        txt = re.sub(r"\D", "", self.dias.value or "")
+        if not txt:
+            return await i.response.send_message("❌ Em **dias**, coloque só o número (de 1 a 60). "
+                                                 "Clique em **Pedir ausência** de novo.", ephemeral=True)
+        await pedir_ausencia(i, int(txt), self.motivo.value.strip() or "Sem motivo informado")
+
+
+class PedirAusenciaView(BaseView):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label="Pedir ausência", emoji="🗓️", style=discord.ButtonStyle.primary, custom_id="aus:pedir")
+    async def abrir(self, i: discord.Interaction, _):
+        if not eh_policia(i.user):
+            return await i.response.send_message("❌ Só quem tem o cargo **Polícia** pode pedir ausência.",
+                                                 ephemeral=True)
+        await i.response.send_modal(AusenciaModal())
 
 
 class AusenciaView(BaseView):
@@ -1728,9 +1769,9 @@ TEXTOS_CANAL = {
         "⚠️ Só conta para o ranking e para a promoção quem estiver **marcado (@)** no registro.",
     ]),
     "ausencia": ("📌 Como pedir ausência", [
-        "**1.** Digite `/ausencia` aqui no chat.",
-        "**2.** Em `dias`, coloque quantos dias vai ficar fora (de 1 a 60).",
-        "**3.** Em `motivo`, explique o motivo.",
+        "**1.** Clique no botão **🗓️ Pedir ausência** aqui embaixo.",
+        "**2.** Coloque quantos **dias** vai ficar fora (de 1 a 60) e o **motivo**, e envie.",
+        "Também dá para usar o comando `/ausencia`.",
         "O pedido só vale depois de validado. Você recebe a resposta no privado e, na volta, o status muda "
         "sozinho para ATIVO.",
     ]),
@@ -1786,7 +1827,9 @@ async def postar_texto(i: discord.Interaction, chave):
     titulo, linhas = TEXTOS_CANAL[chave]
     await i.response.defer(ephemeral=True)
     await apagar_paineis_antigos(i.channel, titulo)
-    await i.channel.send(embed=discord.Embed(title=titulo, color=COR, description="\n".join(linhas)))
+    view = PedirAusenciaView() if chave == "ausencia" else None
+    await i.channel.send(embed=discord.Embed(title=titulo, color=COR, description="\n".join(linhas)),
+                         **({"view": view} if view else {}))
     await i.followup.send("✅ Aviso postado neste canal (o anterior, se tinha, foi apagado).", ephemeral=True)
 
 

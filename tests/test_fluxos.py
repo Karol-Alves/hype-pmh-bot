@@ -405,6 +405,30 @@ class TestAusenciaERotinas(Base):
         await main.ausencia(i, 7, "viagem")
         self.assertIn("já tem", i.followup.send.call_args.args[0])
 
+    async def test_botao_pedir_ausencia_abre_formulario_e_envia(self):
+        self.comum.nick = "5 | Edu Eps"
+        i = inter(self.comum, self.g)
+        await main.PedirAusenciaView().abrir(i, None)
+        modal = i.response.send_modal.call_args.args[0]
+        self.assertIsInstance(modal, main.AusenciaModal)
+        modal.dias, modal.motivo = NS(value=" 3 dias"), NS(value="viagem")
+        i = inter(self.comum, self.g)
+        await modal.on_submit(i)
+        emb = self.c_aus.send.call_args.kwargs["embed"]
+        self.assertEqual(emb.title, "🗓️ Pedido de ausência #7")
+        self.assertIn("3 dias", [f.value for f in emb.fields if f.name == "Tempo"][0])
+
+    async def test_sem_cargo_policia_nao_pede_ausencia(self):
+        de_fora = membro(950, "9 | Fulano", [])
+        i = inter(de_fora, self.g)
+        await main.PedirAusenciaView().abrir(i, None)
+        i.response.send_modal.assert_not_called()
+        self.assertIn("Polícia", i.response.send_message.call_args.args[0])
+        i = inter(de_fora, self.g)
+        await main.ausencia(i, 3, "viagem")
+        self.assertIn("Polícia", i.response.send_message.call_args.args[0])
+        self.c_aus.send.assert_not_called()
+
     async def test_fim_da_ausencia_volta_ativo_e_pedido_expira(self):
         self.plan.ausentes_vencidas = [(2, "1", "5")]
         self.plan.pend_vencidos = [(3, "2", "6")]
