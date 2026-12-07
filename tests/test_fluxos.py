@@ -480,7 +480,7 @@ class TestPromocao(Base):
         self.assertEqual(self.c_aprov.send.await_count, 0)
 
     async def test_aprovar_troca_planilha_e_cargo(self):
-        alvo = membro(5, "5 | Edu Eps"); self.g.members[5] = alvo
+        alvo = membro(5, "5 | Edu Eps", [self.g.roles[2]]); self.g.members[5] = alvo
         await main.promocao(inter(self.admin, self.g), alvo, membro(900), "mérito")
         msg = NS(id=900, embeds=[self.c_aprov.send.call_args.kwargs["embed"]], edit=AsyncMock())
         i = inter(self.comum, self.g); i.message = msg
@@ -657,9 +657,28 @@ class TestPunicaoECurso(Base):
         self.assertIn("1 participante", msg.edit.call_args.kwargs["embed"].fields[0].value)
 
 
+class TestCargoPatente(Base):
+    def test_acha_cargo_com_simbolos(self):
+        g = guild()
+        g.roles = [role("• • • | 3° Sargento"), role("Comando RH"), role("RH"), role("︽ | Cabo")]
+        self.assertEqual(main.achar_cargo(g, "3º Sargento").name, "• • • | 3° Sargento")
+        self.assertEqual(main.achar_cargo(g, "RH").name, "RH")
+        self.assertIsNone(main.achar_cargo(g, "Soldado"))
+
+    async def test_tira_qualquer_cargo_de_patente(self):
+        g = guild()
+        sarg, cabo, rpm = role("• • • | 3° Sargento"), role("︽ | Cabo"), role("RPM")
+        g.roles = [sarg, cabo, rpm]
+        m = membro(5, "5 | X", [sarg, rpm])
+        avisos = await main.trocar_cargo_patente(g, m, "Cabo", "teste")
+        self.assertEqual(m.remove_roles.call_args.args, (sarg,))
+        self.assertEqual(m.add_roles.call_args.args, (cabo,))
+        self.assertEqual(avisos, [])
+
+
 class TestRebaixar(Base):
     async def test_rh_rebaixa_na_hora(self):
-        alvo = membro(5, "5 | Edu Eps"); self.g.members[5] = alvo
+        alvo = membro(5, "5 | Edu Eps", [self.g.roles[2]]); self.g.members[5] = alvo
         i = inter(self.admin, self.g)
         await main.rebaixar(i, alvo, "faltas")
         self.assertIn(("promover", 13, "Aluno"), self.plan.chamadas)          # Soldado -> Aluno

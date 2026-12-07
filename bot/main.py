@@ -191,17 +191,45 @@ def canal_de(chave, guild=None):
     return canal(config.NOMES_CANAIS.get(chave), guild)
 
 
+def _palavras(nome):
+    """'• • • | 3° Sargento' -> ['3', 'sargento']: sem emojis, acentos, º/° e separadores."""
+    t = str(nome).lower().replace("º", "").replace("°", "").replace("ª", "")
+    t = unicodedata.normalize("NFKD", t).encode("ascii", "ignore").decode()
+    return re.findall(r"[a-z0-9]+", t)
+
+
 def achar_cargo(guild: discord.Guild, nome: str) -> Optional[discord.Role]:
-    """Cargo cujo nome (sem emojis/símbolos) termina com `nome`."""
-    alvo = re.sub(r"[^\w\sº.]", "", nome.lower()).replace("º ", "º").strip()
+    """Cargo cujo nome (sem emojis, símbolos, acentos e º/°) termina com `nome`."""
+    alvo = _palavras(nome)
+    if not alvo:
+        return None
     melhor = None
     for r in guild.roles:
-        n = re.sub(r"[^\w\sº.]", "", r.name.lower()).replace("º ", "º").strip()
-        n = re.sub(r"\s+", " ", n)
-        if n == alvo or n.endswith(" " + alvo):
+        n = _palavras(r.name)
+        if n[-len(alvo):] == alvo:
             if melhor is None or len(r.name) < len(melhor.name):
                 melhor = r
     return melhor
+
+
+async def trocar_cargo_patente(guild, membro, nova, motivo):
+    """Tira TODOS os cargos de patente que a pessoa tiver e dá o da nova patente. Devolve avisos."""
+    avisos = []
+    novo = achar_cargo(guild, nova)
+    velhos = [achar_cargo(guild, p) for p in regras.PATENTES]
+    tirar = [r for r in membro.roles if any(r is v for v in velhos) and r is not novo]
+    try:
+        if tirar:
+            await membro.remove_roles(*tirar, reason=motivo)
+        if novo:
+            if novo not in membro.roles:
+                await membro.add_roles(novo, reason=motivo)
+        else:
+            avisos.append(f"Não achei o cargo **{nova}** no Discord; dê à mão.")
+    except discord.Forbidden:
+        avisos.append("Não consegui trocar o cargo de patente: arraste o cargo **PMH Bot** para cima dos cargos "
+                      "de patente em Configurações do servidor → Cargos.")
+    return avisos
 
 
 def _apelido(membro):
@@ -1022,16 +1050,7 @@ class PromocaoView(BaseView):
             if membro is None:
                 avisos.append("A pessoa não está no servidor: os cargos não foram trocados.")
             else:
-                velho, novo = achar_cargo(i.guild, c["De"]), achar_cargo(i.guild, nova)
-                try:
-                    if velho:
-                        await membro.remove_roles(velho, reason="Promoção")
-                    if novo:
-                        await membro.add_roles(novo, reason="Promoção")
-                    else:
-                        avisos.append(f"Não achei o cargo **{nova}** no Discord; dê à mão.")
-                except discord.Forbidden:
-                    avisos.append("Não consegui trocar o cargo: o cargo do PMH Bot está abaixo do de patente.")
+                avisos += await trocar_cargo_patente(i.guild, membro, nova, "Promoção")
             sol = emb.footer.text.split("sol:")[1] if "sol:" in emb.footer.text else "?"
             sol_m = i.guild.get_member(int(sol)) if sol.isdigit() else None
             await asyncio.to_thread(P(i.guild).log_promocao, c["ID"], c["Nome"], c["Unidade"], c["De"], nova,
@@ -1101,16 +1120,7 @@ async def aplicar_rebaixamento(guild, uid, linha, info, nova, motivo, solicitant
     if membro is None:
         avisos.append("A pessoa não está no servidor: os cargos não foram trocados.")
     else:
-        velho, novo = achar_cargo(guild, info["patente"]), achar_cargo(guild, nova)
-        try:
-            if velho:
-                await membro.remove_roles(velho, reason="Rebaixamento")
-            if novo:
-                await membro.add_roles(novo, reason="Rebaixamento")
-            else:
-                avisos.append(f"Não achei o cargo **{nova}** no Discord; dê à mão.")
-        except discord.Forbidden:
-            avisos.append("Não consegui trocar o cargo: o cargo do PMH Bot está abaixo do de patente.")
+        avisos += await trocar_cargo_patente(guild, membro, nova, "Rebaixamento")
     await asyncio.to_thread(plan.log_rebaixamento, info["id"], info["nome"], info["unidade"], info["patente"], nova,
                             motivo, solicitante, aprovador_membro.display_name)
     ch = canal_de("rebaixamentos", guild)
