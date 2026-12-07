@@ -36,11 +36,27 @@ def _bool(v):
 
 
 class Planilha:
-    def __init__(self, sheet_id, info_credenciais):
+    """aba: nome da aba principal. prefixo: prefixo das abas auxiliares (Bot_..., Exoneração).
+    Para o servidor de teste: aba="Teste - Policia", prefixo="Teste_". Se a aba de teste nao existir,
+    ela e criada como copia da aba `copiar_de` (a Policia de verdade nao e alterada)."""
+    def __init__(self, sheet_id, info_credenciais, aba="Policia", prefixo="", copiar_de=None):
         cred = Credentials.from_service_account_info(info_credenciais, scopes=ESCOPOS)
         self.gc = gspread.authorize(cred)
         self.sh = self.gc.open_by_key(sheet_id)
-        self.ws = self.sh.worksheet("Policia")
+        self.prefixo = prefixo
+        try:
+            self.ws = self.sh.worksheet(aba)
+        except gspread.WorksheetNotFound:
+            if not copiar_de:
+                raise
+            fonte = self.sh.worksheet(copiar_de)
+            self.sh.batch_update({"requests": [{"duplicateSheet": {
+                "sourceSheetId": fonte.id, "newSheetName": aba, "insertSheetIndex": 99}}]})
+            self.ws = self.sh.worksheet(aba)
+
+    @property
+    def _nome_aba(self):
+        return "'%s'" % getattr(self.ws, "title", "Policia").replace("'", "''")
 
     # ---------- leitura ----------
     def _linhas(self, render="FORMATTED_VALUE"):
@@ -84,18 +100,37 @@ class Planilha:
         """Lista de opcoes do menu (chips) de uma celula, lida da validacao de dados."""
         meta = self.sh.fetch_sheet_metadata({
             "includeGridData": True,
-            "ranges": ["Policia!%s" % _a1(linha, coluna)],
+            "ranges": ["%s!%s" % (self._nome_aba, _a1(linha, coluna))],
             "fields": "sheets.data.rowData.values.dataValidation",
         })
         try:
             v = meta["sheets"][0]["data"][0]["rowData"][0]["values"][0]["dataValidation"]
-            return [x["userEnteredValue"] for x in v["condition"]["values"]]
+            return v["condition"].get("type"), [x["userEnteredValue"] for x in v["condition"]["values"]]
         except (KeyError, IndexError):
-            return []
+            return None, []
+
+    def _opcoes_menu(self, coluna, linha):
+        return self._opcoes_validacao(coluna, linha)[1]
+
+    def valores_caixa(self, linha_modelo):
+        """(marcado, desmarcado) das caixas de selecao. A planilha usa caixas com valores
+        personalizados em texto ('VERDADEIRO' / 'FALSO'); gravar True/False deixa a celula invalida."""
+        if getattr(self, "_caixa", None) is None:
+            tipo, vals = self._opcoes_validacao(C_CURSOS[0], linha_modelo)
+            self._caixa = (vals[0], vals[1]) if tipo == "BOOLEAN" and len(vals) >= 2 else (True, False)
+        return self._caixa
+
+    def texto_unidade(self, unidade, linha_modelo):
+        """Texto exato do menu de unidade (ex.: 'GAT'); se nao achar, usa o que veio."""
+        alvo = regras.unidade_base(unidade).lower()
+        for op in self._opcoes_menu(C_UNIDADE, linha_modelo):
+            if str(op).strip().lower() == alvo:
+                return op
+        return unidade
 
     def texto_patente(self, patente, linha_modelo):
         """Texto exato do menu para a patente (ex.: '︽ | Cabo')."""
-        for op in self._opcoes_validacao(C_PATENTE, linha_modelo):
+        for op in self._opcoes_menu(C_PATENTE, linha_modelo):
             if regras.normalizar_patente(op) == patente:
                 return op
         return patente
@@ -142,16 +177,16 @@ class Planilha:
             raise ValueError("Unidade sem bloco na planilha: %s" % unidade)
         data = self._data_hoje(bloco[1])
         txt_patente = self.texto_patente(patente, bloco[1])
+        txt_unidade = self.texto_unidade(unidade, bloco[1])
+        _, desmarcado = self.valores_caixa(bloco[1])
         nova, _ = self._abrir_linha(patente, unidade)
         itens = [(_a1(nova, C_ID), str(id_)), (_a1(nova, C_NOME), nome), (_a1(nova, C_PATENTE), txt_patente),
-                 (_a1(nova, C_UNIDADE), unidade), (_a1(nova, C_STATUS), STATUS_ATIVO), (_a1(nova, C_DATA), data)]
-        self.ws.batch_update([{"range": a, "values": [[v]]} for a, v in itens],
-                             value_input_option="USER_ENTERED")
-        # checkboxes: booleano de verdade (RAW). Com USER_ENTERED a planilha em portugues grava o TEXTO "FALSE".
-        caixas = []
+                 (_a1(nova, C_UNIDADE), txt_unidade), (_a1(nova, C_STATUS), STATUS_ATIVO), (_a1(nova, C_DATA), data)]
         for a, b in (C_CURSOS, C_FUNCOES, C_PUNICAO):
-            caixas += [{"range": _a1(nova, c), "values": [[False]]} for c in range(a, b + 1)]
-        self.ws.batch_update(caixas, value_input_option="RAW")
+            itens += [(_a1(nova, c), desmarcado) for c in range(a, b + 1)]
+        # RAW: grava exatamente o texto (a data fica "07/12" como nas outras linhas e as caixas
+        # recebem o valor do menu delas, "FALSO"; com USER_ENTERED a planilha converteria).
+        self.ws.batch_update([{"range": a, "values": [[v]]} for a, v in itens], value_input_option="RAW")
         try:
             self.ordenar_bloco_da_linha(nova)
         except Exception:  # noqa  (ordenar e conforto; a linha ja esta no bloco certo)
@@ -170,7 +205,7 @@ class Planilha:
         valores = self._linha_crua(linha)
         valores[C_PATENTE - C_ID] = txt
         nova, _ = self._abrir_linha(nova_patente, info["unidade"])
-        self.ws.update("C%d:AF%d" % (nova, nova), [valores], value_input_option="RAW")
+        self.ws.update(range_name="C%d:AF%d" % (nova, nova), values=[valores], value_input_option="RAW")
         self.ws.delete_rows(linha + 1 if nova <= linha else linha)
         return self._ordenar_e_achar(nova if nova <= linha else nova - 1, info["id"])
 
@@ -207,7 +242,7 @@ class Planilha:
             return
         COL_AUX = 34  # AH
         sid = self.ws.id
-        self.ws.update("AH%d:AH%d" % (ini, fim), [[p] for p in posicao], value_input_option="RAW")
+        self.ws.update(range_name="AH%d:AH%d" % (ini, fim), values=[[p] for p in posicao], value_input_option="RAW")
         self.sh.batch_update({"requests": [{"sortRange": {
             "range": {"sheetId": sid, "startRowIndex": ini - 1, "endRowIndex": fim,
                       "startColumnIndex": 1, "endColumnIndex": COL_AUX},
@@ -226,8 +261,9 @@ class Planilha:
         self.ws.delete_rows(linha)
 
     def marcar_punicao(self, linha, nivel):
-        """nivel 1 ou 2 -> marca P1/P2."""
-        self.ws.update_cell(linha, C_PUNICAO[0] + (nivel - 1), True)
+        """nivel 1 ou 2 -> marca P1/P2 (com o valor que a caixa da planilha usa, ex.: 'VERDADEIRO')."""
+        marcado, _ = self.valores_caixa(linha)
+        self.ws.update(range_name=_a1(linha, C_PUNICAO[0] + (nivel - 1)), values=[[marcado]], value_input_option="RAW")
 
     def set_status(self, linha, status):
         self.ws.update_cell(linha, C_STATUS, status)
@@ -238,6 +274,7 @@ class Planilha:
 
     # ---------- abas auxiliares ----------
     def _aba(self, nome, cabecalho):
+        nome = getattr(self, "prefixo", "") + nome
         try:
             return self.sh.worksheet(nome)
         except gspread.WorksheetNotFound:
@@ -278,7 +315,7 @@ class Planilha:
     def aprovadores_extra(self):
         """IDs de Discord cadastrados na aba Bot_Config (coluna A = funcao, B = ID)."""
         try:
-            ws = self.sh.worksheet("Bot_Config")
+            ws = self.sh.worksheet(getattr(self, "prefixo", "") + "Bot_Config")
         except gspread.WorksheetNotFound:
             return {}
         res = {}
@@ -418,3 +455,14 @@ class Planilha:
             if inicio <= quando < fim:
                 saida.append({"protocolo": r[0], "id": r[2], "nome": r[3], "unidade": r[4]})
         return saida
+
+    def apreensoes_de(self, id_):
+        """Datas (UTC) de cada apreensao registrada pelo bot para o ID."""
+        datas = set()
+        for r in self._aba("Bot_Apreensoes", CAB_APREENSOES).get_all_values()[1:]:
+            if len(r) > 2 and str(r[2]).strip() == str(id_):
+                try:
+                    datas.add((r[0], datetime.fromisoformat(r[1])))
+                except ValueError:
+                    continue
+        return [d for _, d in datas]

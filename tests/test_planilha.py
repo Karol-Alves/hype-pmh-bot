@@ -36,6 +36,27 @@ def montar():
     return p, ws, sh
 
 
+class TestCaixasTexto(unittest.TestCase):
+    """A planilha real usa caixas de selecao com valores de texto VERDADEIRO / FALSO."""
+    def test_inserir_grava_falso_texto_e_unidade_do_menu(self):
+        p, ws, sh = montar()
+        sh.validacoes = {"Q": ("BOOLEAN", ["VERDADEIRO", "FALSO"]), "I": ("ONE_OF_LIST", ["RPM", "TOR", "GRR", "GAT"])}
+        nova = p.inserir("50", "Zeca Novo", "Aluno", "GRR")
+        for c in range(C_CURSOS[0], C_PUNICAO[1] + 1):
+            if c in (23, 26):     # colunas pretas de separacao
+                continue
+            self.assertEqual(ws.g.get((nova, c)), "FALSO", c)
+        self.assertEqual(ws.g[(nova, C_UNIDADE)], "GRR")
+        self.assertRegex(ws.g[(nova, C_DATA)], r"^\d{2}/\d{2}$")
+
+    def test_marcar_punicao_usa_verdadeiro(self):
+        p, ws, sh = montar()
+        sh.validacoes = {"Q": ("BOOLEAN", ["VERDADEIRO", "FALSO"])}
+        p.marcar_punicao(13, 2)
+        self.assertEqual(ws.g[(13, C_PUNICAO[0] + 1)], "VERDADEIRO")
+        self.assertTrue(p.punicao_marcada(13, 2))
+
+
 class TestPlanilha(unittest.TestCase):
     def test_buscar(self):
         p, ws, _ = montar()

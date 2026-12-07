@@ -218,3 +218,19 @@ def chave_ordem(patente_txt, unidade, cursos_marcados, data_txt, nome):
     else:
         grupo = 1 if re.match(r"\s*\([CR]\)", str(unidade or "")) else 2
     return (grupo, i_pat, i_uni, -int(cursos_marcados), _data_chave(data_txt), str(nome).lower())
+
+
+# ---------------- ficha / requisitos de promocao (texto do Comando RPM) ----------------
+NOMES_CURSOS = ["A.B", "A.C", "M.D", "P.N", "APH", "G.C"]
+REQUISITOS = {
+    "Aluno": "**Aluno → Soldado:** 15 apreensões registradas e 1 semana de PM.",
+    "Soldado": "**Soldado → Cabo:** 30 apreensões registradas, 2 semanas de PM e 5 mentorias realizadas.",
+    "Cabo": ("**Cabo → Sargento:** 4 semanas de PM e cumprir as funções (limpeza do baú, organização das "
+             "barcas e liderança dos praças)."),
+}
+REQUISITO_SARGENTO = ("**Sargento ou superior:** indicação direta do Comando, fazer parte da GIP ou do RH, "
+                      "orientar os registros de apreensões e acompanhar os cabos.")
+
+
+def requisito_proxima(patente):
+    return REQUISITOS.get(patente, REQUISITO_SARGENTO)

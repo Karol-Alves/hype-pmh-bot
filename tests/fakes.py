@@ -49,13 +49,17 @@ def instalar_discord():
         members = False
         @staticmethod
         def default(): return Intents()
+    class TextStyle:
+        short = 1
+        paragraph = 2
     class Embed:
-        def __init__(self, title=None, color=None, timestamp=None):
-            self.title, self.color, self.timestamp = title, color, timestamp
+        def __init__(self, title=None, color=None, timestamp=None, description=None):
+            self.title, self.color, self.timestamp, self.description = title, color, timestamp, description
             self.fields, self.footer = [], SimpleNamespace(text=None)
         def add_field(self, name, value, inline=True):
             self.fields.append(SimpleNamespace(name=name, value=value, inline=inline))
         def set_footer(self, text): self.footer = SimpleNamespace(text=text)
+        def set_image(self, url): self.image = url
     class Client:
         def __init__(self, intents=None):
             self.canais, self.guilds = {}, {}
@@ -108,7 +112,7 @@ def instalar_discord():
 
     for k, v in dict(Forbidden=Forbidden, NotFound=NotFound, Object=Object, Member=Member, Guild=Guild,
                      Role=Role, Interaction=Interaction, Attachment=Attachment, SelectOption=SelectOption, ButtonStyle=ButtonStyle,
-                     Color=Color, AllowedMentions=AllowedMentions, Intents=Intents, Embed=Embed,
+                     Color=Color, TextStyle=TextStyle, AllowedMentions=AllowedMentions, Intents=Intents, Embed=Embed,
                      Client=Client, ui=ui, app_commands=app_commands).items():
         setattr(d, k, v)
     ext = types.ModuleType("discord.ext")
@@ -171,8 +175,9 @@ class FakeWS:
     def cell(self, r, c, value_render_option=None): return SimpleNamespace(value=self.g.get((r, c)))
     def update_cell(self, r, c, v): self.g[(r, c)] = v
 
-    def update(self, rng, valores, value_input_option=None):
-        m = re.fullmatch(r"([A-Z]+)(\d+):([A-Z]+)(\d+)", rng)
+    def update(self, rng=None, valores=None, value_input_option=None, range_name=None, values=None):
+        rng, valores = range_name or rng, values if values is not None else valores
+        m = re.fullmatch(r"([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?", rng)
         c1, r1 = _col(m[1]), int(m[2])
         for i, linha in enumerate(valores):
             for j, v in enumerate(linha):
@@ -248,8 +253,12 @@ class FakeSH:
         if "ranges" not in params:
             return {"sheets": [{"properties": {"sheetId": w.id}, "protectedRanges": getattr(w, "protegida", [])}
                                for w in self.abas.values()]}
-        return {"sheets": [{"data": [{"rowData": [{"values": [{"dataValidation": {
-            "condition": {"values": [{"userEnteredValue": o} for o in self.opcoes_patente]}}}]}]}]}]}
+        col = re.match(r".*!([A-Z]+)\d+$", params["ranges"][0])[1]
+        tipo, ops = getattr(self, "validacoes", {}).get(col, (None, self.opcoes_patente))
+        cond = {"values": [{"userEnteredValue": o} for o in ops]}
+        if tipo:
+            cond["type"] = tipo
+        return {"sheets": [{"data": [{"rowData": [{"values": [{"dataValidation": {"condition": cond}}]}]}]}]}
 
 
 def instalar_gspread():
