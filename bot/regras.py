@@ -202,12 +202,24 @@ ORDEM_UNIDADES = ["Comando-Geral", "Sub. Comando-Geral", "Alto Comando", "PMH", 
                   "TOR", "COTH", "GRR", "GAT", "GTM"]
 
 
-def _data_chave(txt):
+def _data_chave(txt, hoje=None):
+    """Data de entrada -> (ano, mes, dia). Aceita data da planilha (numero serial), 'dd/mm/aaaa' e 'dd/mm'.
+    Sem ano: usa o ano atual (ou o anterior, se o mes ainda nao chegou). Sem data: vai para o fim."""
+    from datetime import datetime as _dt
+    hoje = hoje or _dt.now()
+    if isinstance(txt, (int, float)) and not isinstance(txt, bool) and txt > 1000:
+        d = _dt(1899, 12, 30) + timedelta(days=float(txt))
+        return (d.year, d.month, d.day)
     m = re.match(r"\s*(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?", str(txt or ""))
     if not m:
         return (9999, 99, 99)
-    ano = int(m.group(3)) if m.group(3) else 0
-    return (ano, int(m.group(2)), int(m.group(1)))
+    dia, mes = int(m.group(1)), int(m.group(2))
+    if m.group(3):
+        ano = int(m.group(3))
+        ano += 2000 if ano < 100 else 0
+    else:
+        ano = hoje.year if mes <= hoje.month else hoje.year - 1
+    return (ano, mes, dia)
 
 
 def chave_ordem(patente_txt, unidade, cursos_marcados, data_txt, nome):
