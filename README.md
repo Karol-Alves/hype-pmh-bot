@@ -12,7 +12,7 @@ Digite `/ajuda` no Discord para ver tudo explicado. Resumo:
 
 | Comando | Quem usa | O que faz |
 |---|---|---|
-| botão **Registrar-se** (painel) | qualquer pessoa | nome e ID → escolhe patente e unidade → RH aprova → linha no bloco certo + cargos + apelido `ID \| Nome` + aviso no privado |
+| botão **Registrar-se** (painel) | qualquer pessoa | nome e ID → escolhe patente e unidade → RH aprova → postado no #registro para todos + linha no bloco certo + cargos + apelido `ID \| Nome` + aviso no privado |
 | `/ajuda` | todos | explica cada comando |
 | `/minha_ficha` | todos | patente, unidade, status, cursos, apreensões e o que falta para a próxima patente |
 | `/apreensao foto [oficial2..4]` | todos | anexa o print; escolhe os artigos em menus com o código penal inteiro (pena e multa de cada um, código em `bot/codigo_penal.py`); preenche infrator, ID e descrição; posta o boletim no #registro-apreensão com pena e multa somadas antes da foto |

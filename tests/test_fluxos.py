@@ -207,6 +207,16 @@ class TestRegistro(Base):
         self.assertEqual(nomes, ["Polícia", "RPM", "︽ | Cabo"])
         i.message.edit.assert_awaited()
 
+    async def test_aprovado_aparece_no_canal_de_registro(self):
+        c_reg = canal(); main.bot.canais[10] = c_reg
+        self.g.members[901] = membro(901)
+        i = inter(self.admin, self.g); i.message = self.pedido()
+        await main.AprovacaoView().aprovar(i, None)
+        pub = c_reg.send.call_args.kwargs["embed"]
+        self.assertEqual(pub.title, "📝 Novo registro na PM")
+        c = {f.name: f.value for f in pub.fields}
+        self.assertEqual((c["Policial"], c["ID"], c["Patente"]), ("<@901>", "40", "Cabo"))
+
     async def test_aprovar_id_duplicado_nao_insere(self):
         self.g.members[901] = membro(901)
         i = inter(self.admin, self.g); i.message = self.pedido(id_="5")

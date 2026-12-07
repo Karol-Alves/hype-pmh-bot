@@ -177,6 +177,7 @@ def canal_de(chave, guild=None):
             "exoneracoes": config.CH_EXONERACOES,
             "ausencias": config.CH_AUSENCIAS or config.CH_APROVACAO,
             "ausencias_publico": config.CH_REGISTRAR_AUSENCIA,
+            "registro": config.CH_REGISTRO,
             "conferencia": config.CH_CONFERENCIA,
             "apreensoes": config.CH_APREENSOES,
             "ranking": config.CH_RANKING or config.CH_APREENSOES,
@@ -444,6 +445,7 @@ class AprovacaoView(BaseView):
             if avisos:
                 emb.add_field(name="Atenção", value="\n".join(avisos), inline=False)
             await i.message.edit(embed=emb, view=None)
+            await publicar_registro(i, uid, nome, id_, patente, unidade)
             await avisar_dm(i.guild, uid, f"✅ Seu registro na Polícia Militar Hype foi **aprovado**! "
                                           f"Bem-vindo(a), {patente} {nome}. Use `/ajuda` para ver os comandos.")
         except Exception as e:  # noqa
@@ -469,6 +471,25 @@ class AprovacaoView(BaseView):
             await avisar_dm(i2.guild, uid, f"❌ Seu pedido de registro foi recusado.\n**Motivo:** {motivo}\n"
                                            "Corrija e clique em **Registrar-se** de novo.")
         await i.response.send_modal(MotivoModal(concluir))
+
+
+async def publicar_registro(i: discord.Interaction, uid, nome, id_, patente, unidade):
+    """Registro aprovado: posta no #registro para todos verem. Nunca quebra a aprovação."""
+    try:
+        ch = canal_de("registro", i.guild)
+        if ch is None:
+            return log.warning("canal de registro nao encontrado")
+        pub = discord.Embed(title="📝 Novo registro na PM", color=discord.Color.green(),
+                            timestamp=datetime.now(timezone.utc))
+        pub.add_field(name="Policial", value=f"<@{uid}>")
+        pub.add_field(name="ID", value=id_)
+        pub.add_field(name="Nome", value=nome)
+        pub.add_field(name="Patente", value=patente)
+        pub.add_field(name="Unidade", value=unidade)
+        pub.set_footer(text=f"Aprovado por {i.user.display_name}")
+        await ch.send(embed=pub, allowed_mentions=SEM_MENCAO)
+    except Exception:  # noqa
+        log.exception("nao consegui publicar o registro")
 
 
 async def _aplicar_cargos(guild: discord.Guild, uid: int, id_, nome, patente, unidade):
