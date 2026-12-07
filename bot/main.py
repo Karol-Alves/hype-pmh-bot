@@ -729,7 +729,7 @@ class ExoneracaoP3View(BaseView):
 # /ausencia: qualquer policial envia; o RH / Alto Comando valida antes de valer na planilha
 # =====================================================================
 @bot.tree.command(name="ausencia", description="Pede uma ausência. O RH avalia antes de valer na planilha")
-@app_commands.describe(dias="Quantos dias vai ficar fora (1 a 60)", motivo="Motivo da ausência")
+@app_commands.describe(dias="Quantos dias vai ficar fora (1 a 21)", motivo="Motivo da ausência")
 async def ausencia(i: discord.Interaction, dias: int, motivo: str):
     await pedir_ausencia(i, dias, motivo)
 
@@ -747,8 +747,8 @@ async def pedir_ausencia(i: discord.Interaction, dias, motivo: str):
     if not eh_policia(i.user):
         return await i.response.send_message("❌ Você não tem permissão para usar isso.",
                                              ephemeral=True)
-    if not isinstance(dias, int) or not 1 <= dias <= 60:
-        return await i.response.send_message("❌ Escolha de **1 a 60 dias**. Para mais tempo, fale com o RH.",
+    if not isinstance(dias, int) or not 1 <= dias <= 21:
+        return await i.response.send_message("❌ Escolha de **1 a 21 dias**. Para mais tempo, fale com o RH.",
                                              ephemeral=True)
     apelido = _apelido(i.user)
     id_ = regras.id_do_apelido(apelido)
@@ -783,14 +783,14 @@ async def pedir_ausencia(i: discord.Interaction, dias, motivo: str):
 
 
 class AusenciaModal(discord.ui.Modal, title="Pedir ausência"):
-    dias = discord.ui.TextInput(label="Quantos dias vai ficar fora? (1 a 60)", placeholder="Ex.: 3", max_length=2)
+    dias = discord.ui.TextInput(label="Quantos dias vai ficar fora? (1 a 21)", placeholder="Ex.: 3", max_length=2)
     motivo = discord.ui.TextInput(label="Motivo", style=discord.TextStyle.paragraph, max_length=300,
                                   placeholder="Ex.: viagem a trabalho")
 
     async def on_submit(self, i: discord.Interaction):
         txt = re.sub(r"\D", "", self.dias.value or "")
         if not txt:
-            return await i.response.send_message("❌ Em **dias**, coloque só o número (de 1 a 60). "
+            return await i.response.send_message("❌ Em **dias**, coloque só o número (de 1 a 21). "
                                                  "Clique em **Pedir ausência** de novo.", ephemeral=True)
         await pedir_ausencia(i, int(txt), self.motivo.value.strip() or "Sem motivo informado")
 
@@ -1852,7 +1852,7 @@ TEXTOS_CANAL = {
     ]),
     "ausencia": ("📌 Como pedir ausência", [
         "**1.** Clique no botão **🗓️ Pedir ausência** aqui embaixo.",
-        "**2.** Coloque quantos **dias** vai ficar fora (de 1 a 60) e o **motivo**, e envie.",
+        "**2.** Coloque quantos **dias** vai ficar fora (de 1 a 21) e o **motivo**, e envie.",
         "Também dá para usar o comando `/ausencia`.",
         "O pedido só vale depois de validado. Você recebe a resposta no privado e, na volta, o status muda "
         "sozinho para ATIVO.",

@@ -398,8 +398,8 @@ class TestAusenciaERotinas(Base):
         i = inter(self.comum, self.g); self.comum.nick = "5 | Edu Eps"
         await main.ausencia(i, 0, "viagem")
         self.assertIn("❌", i.response.send_message.call_args.args[0])
-        await main.ausencia(i, 90, "viagem")
-        self.assertIn("1 a 60", i.response.send_message.call_args.args[0])
+        await main.ausencia(i, 22, "viagem")
+        self.assertIn("1 a 21", i.response.send_message.call_args.args[0])
         self.plan.ausentes = ["5"]
         i = inter(self.comum, self.g)
         await main.ausencia(i, 7, "viagem")
