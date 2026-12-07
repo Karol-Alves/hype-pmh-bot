@@ -65,6 +65,7 @@ def instalar_discord():
             self.canais, self.guilds = {}, {}
             self.user = "bot"
         def get_channel(self, id): return self.canais.get(id)
+        async def wait_until_ready(self): pass
         def get_guild(self, id): return self.guilds.get(id)
         def run(self, token): raise AssertionError("bot.run nao deve ser chamado nos testes")
 

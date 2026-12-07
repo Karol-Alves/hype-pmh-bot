@@ -481,7 +481,7 @@ class ConfirmaView(BaseView):
         self.stop()
 
 
-async def executar_exoneracao(guild, pessoa, nome, id_, linha, motivo, quem, tem_bl, td, rot):
+async def executar_exoneracao(guild, pessoa, nome, id_, linha, motivo, quem, tem_bl, td, rot, responsavel=None):
     """Planilha primeiro (se falhar, levanta e nada acontece no Discord). Devolve lista de avisos."""
     problemas = []
     plan = P(guild)
@@ -492,7 +492,8 @@ async def executar_exoneracao(guild, pessoa, nome, id_, linha, motivo, quem, tem
     ch = canal_de("exoneracoes", guild)
     if ch:
         await ch.send(f"**EXONERAÇÃO**\n- Nome: {nome}\n- ID: {id_ or '?'}\n- Motivo: {motivo}"
-                      + (f"\n- BL: {rot}" if tem_bl else ""), allowed_mentions=SEM_MENCAO)
+                      + (f"\n- BL: {rot}" if tem_bl else "") + f"\n- Responsável: {responsavel or quem}",
+                      allowed_mentions=SEM_MENCAO)
     try:
         if tem_bl:
             ate = datetime.now(timezone.utc) + td
@@ -539,7 +540,7 @@ async def exoneracao(i: discord.Interaction, pessoa: discord.Member, motivo: str
 
     try:
         problemas = await executar_exoneracao(i.guild, pessoa, nome, id_, linha, motivo, i.user.display_name,
-                                              tem_bl, td, rot)
+                                              tem_bl, td, rot, i.user.mention)
     except Exception as e:  # noqa
         log.exception("planilha")
         return await i.edit_original_response(
@@ -553,6 +554,7 @@ async def exoneracao(i: discord.Interaction, pessoa: discord.Member, motivo: str
 # =====================================================================
 @tasks.loop(minutes=5)
 async def desbanir_vencidos():
+    await bot.wait_until_ready()   # nao roda antes do bot carregar os servidores
     for guild, plan in _contextos():
         try:
             for linha, uid in sorted(await asyncio.to_thread(plan.bans_vencidos), reverse=True):
@@ -648,7 +650,7 @@ class ExoneracaoP3View(BaseView):
             td, rot = regras.parse_duracao(c["Duração"]) if tem_bl else (None, None)
             linha = await asyncio.to_thread(P(i.guild).buscar_por_id, c["ID"])
             problemas = await executar_exoneracao(i.guild, pessoa, c["Nome"], c["ID"], linha, c["Motivo"],
-                                                  i.user.display_name, tem_bl, td, rot)
+                                                  i.user.display_name, tem_bl, td, rot, i.user.mention)
             emb.color = discord.Color.dark_red()
             emb.add_field(name="Resultado", value=f"✅ Exonerado, aprovado por {i.user.mention}", inline=False)
             if problemas:
@@ -784,6 +786,7 @@ class AusenciaView(BaseView):
 
 @tasks.loop(minutes=15)
 async def encerrar_ausencias():
+    await bot.wait_until_ready()   # nao roda antes do bot carregar os servidores
     for guild, plan in _contextos():
         try:
             ch = canal_de("ausencias", guild)
@@ -808,8 +811,11 @@ async def encerrar_ausencias():
 # =====================================================================
 @tasks.loop(hours=24)
 async def conferencia_diaria():
+    await bot.wait_until_ready()   # nao roda antes do bot carregar os servidores
     try:
         guild = bot.get_guild(config.GUILD_ID)
+        if guild is None:
+            return
         cargo = achar_cargo(guild, config.POLICIA_ROLE_NAME)
         if cargo is None:
             return
@@ -1121,6 +1127,7 @@ async def ranking_apreensoes(i: discord.Interaction, semana: Optional[app_comman
 @tasks.loop(time=dtime(hour=0, minute=5, tzinfo=BR))
 async def ranking_semanal():
     """Toda segunda 00:05 (Brasília) posta o ranking da semana que acabou."""
+    await bot.wait_until_ready()   # nao roda antes do bot carregar os servidores
     agora = datetime.now(BR)
     if agora.weekday() != 0:
         return
@@ -1173,8 +1180,8 @@ AJUDA = [
         ("/ausencia", "Informe quantos **dias** vai ficar fora e o motivo. O RH valida e a planilha muda para "
          "AUSÊNCIA; na volta, ela volta sozinha para ATIVO."),
         ("/minha_ficha", "Mostra sua patente, unidade, cursos, apreensões e o que falta para subir."),
-        ("Solicitar promoção (botão)", "Cumpriu os requisitos? Clique no botão do painel de promoção e preencha. "
-         "Vale de Aluno até Cabo; acima disso é por indicação do Comando."),
+        ("Solicitar promoção (botão)", "Clique no botão do painel de promoção: o bot confere suas apreensões, "
+         "seu tempo de PM e seus cursos. Se não bater, já recusa e diz o que falta. Vale de Aluno até Cabo."),
     ]),
     ("🎖️ Comandantes", [
         ("/promocao", "Pede a promoção de alguém para a próxima patente (exige os 4 cursos básicos). Vai para o RH "
@@ -1250,8 +1257,8 @@ TITULO_PAINEL_PROMOCAO = "⬆️ Solicitar promoção"
 
 def embed_painel_promocao():
     return discord.Embed(title=TITULO_PAINEL_PROMOCAO, color=COR,
-                         description="Já cumpriu os requisitos da sua patente? Clique em **Solicitar promoção** e "
-                                     "preencha o formulário.\n\n" + "\n".join(
+                         description="Clique em **Solicitar promoção**. O bot confere sozinho se você já cumpre os "
+                                     "requisitos da sua patente.\n\n" + "\n".join(
                                          regras.requisito_proxima(p) for p in PATENTES_AUTO_PEDIDO))
 
 
@@ -1265,24 +1272,34 @@ class SolicitarPromocaoView(BaseView):
         if not regras.id_do_apelido(_apelido(i.user)):
             return await i.response.send_message("❌ Seu apelido precisa estar no padrão `ID | Nome`. Faça o "
                                                  "registro primeiro.", ephemeral=True)
-        await i.response.send_modal(SolicitarPromocaoModal())
+        await enviar_solicitacao_promocao(i)
 
 
-class SolicitarPromocaoModal(discord.ui.Modal, title="Solicitar promoção"):
-    apreensoes = discord.ui.TextInput(label="Quantas apreensões você tem?", placeholder="Ex.: 17", max_length=10)
-    tempo = discord.ui.TextInput(label="Há quanto tempo está na PM?", placeholder="Ex.: 2 semanas", max_length=30)
-    mentorias = discord.ui.TextInput(label="Mentorias realizadas (Soldado → Cabo)", required=False,
-                                     placeholder="Deixe em branco se não for o seu caso", max_length=10)
-    obs = discord.ui.TextInput(label="Observações", style=discord.TextStyle.paragraph, required=False,
-                               placeholder="Ex.: funções que você cumpre, quem pode confirmar", max_length=300)
+async def contar_apreensoes(guild, membro, plan, id_):
+    """Apreensões em que a pessoa foi marcada no canal de apreensões (registros feitos à mão ou pelo /apreensao).
+    Se o bot não conseguir ler o canal, usa as registradas pelo /apreensao na planilha."""
+    ch = canal_de("apreensoes", guild)
+    if ch is not None:
+        try:
+            n = 0
+            async for m in ch.history(limit=None):
+                # m.mentions vem do Discord mesmo sem a intenção de conteúdo de mensagem (raw_mentions não)
+                if any(u.id == membro.id for u in (getattr(m, "mentions", None) or [])):
+                    n += 1
+            return n, "canal de apreensões"
+        except discord.Forbidden:
+            log.warning("sem permissao para ler o canal de apreensoes")
+    return len(await asyncio.to_thread(plan.apreensoes_de, id_)), "registros do /apreensao"
 
-    async def on_submit(self, i: discord.Interaction):
-        await enviar_solicitacao_promocao(i, {
-            "apreensoes": self.apreensoes.value.strip(), "tempo": self.tempo.value.strip(),
-            "mentorias": (self.mentorias.value or "").strip(), "obs": (self.obs.value or "").strip()})
+
+def dias_de_pm(membro):
+    entrou = getattr(membro, "joined_at", None)
+    if not entrou:
+        return 0
+    return (datetime.now(timezone.utc) - entrou).days
 
 
-async def enviar_solicitacao_promocao(i: discord.Interaction, resp):
+async def enviar_solicitacao_promocao(i: discord.Interaction):
     await i.response.defer(ephemeral=True)
     id_ = regras.id_do_apelido(_apelido(i.user))
     plan = P(i.guild)
@@ -1290,38 +1307,46 @@ async def enviar_solicitacao_promocao(i: discord.Interaction, resp):
     if not linha:
         return await i.followup.send("❌ Não achei você na planilha. Fale com o RH.", ephemeral=True)
     info = await asyncio.to_thread(plan.ler_linha, linha)
-    if info["patente"] not in PATENTES_AUTO_PEDIDO:
+    patente = info["patente"]
+    if patente not in PATENTES_AUTO_PEDIDO:
         return await i.followup.send("Acima de Cabo a promoção é por **indicação do Comando**, não por pedido.",
                                      ephemeral=True)
-    nova = regras.proxima_patente(info["patente"])
-    faltam = [n for n, ok in zip(regras.NOMES_CURSOS[:regras.CURSOS_BASICOS], info["cursos"]) if not ok]
-    if faltam:
-        return await i.followup.send("❌ Para pedir promoção você precisa dos cursos básicos. Faltam: **"
-                                     + ", ".join(faltam) + "**.", ephemeral=True)
+    nova = regras.proxima_patente(patente)
+    apreensoes, fonte = await contar_apreensoes(i.guild, i.user, plan, id_)
+    dias = dias_de_pm(i.user)
+    ok, linhas = regras.conferir_criterios(patente, apreensoes, dias)
+    faltam = [n for n, c in zip(regras.NOMES_CURSOS[:regras.CURSOS_BASICOS], info["cursos"]) if not c]
+    linhas.append("✅ Cursos básicos" if not faltam else "❌ Cursos básicos: faltam " + ", ".join(faltam))
+    ok = ok and not faltam
+    if not ok:
+        return await i.followup.send(f"❌ **Pedido recusado:** você ainda não cumpre os requisitos para "
+                                     f"**{nova}**.\n" + "\n".join(linhas) +
+                                     "\n\nQuando cumprir, clique em **Solicitar promoção** de novo.", ephemeral=True)
     ch = canal_de("aprovacao", i.guild)
     if ch is None:
         return await i.followup.send("❌ Não achei o canal de aprovações. Avise o RH.", ephemeral=True)
-    pelo_bot = len(await asyncio.to_thread(plan.apreensoes_de, id_))
-    emb = discord.Embed(title="⬆️ Pedido de promoção (pedido pelo próprio policial)", color=discord.Color.blurple(),
-                        description=regras.requisito_proxima(info["patente"]),
+    _, _, mentorias, obs = regras.CRITERIOS[patente]
+    confirmar = []
+    if mentorias:
+        confirmar.append(f"Confirmar as {mentorias} mentorias realizadas.")
+    if obs:
+        confirmar.append(obs)
+    emb = discord.Embed(title="⬆️ Pedido de promoção (conferido pelo bot)", color=discord.Color.blurple(),
+                        description="\n".join(linhas) + (f"\n\n**RH:** " + " ".join(confirmar) if confirmar else ""),
                         timestamp=datetime.now(timezone.utc))
     emb.add_field(name="Pessoa", value=i.user.mention)
     emb.add_field(name="Nome", value=info["nome"])
     emb.add_field(name="ID", value=id_)
     emb.add_field(name="Unidade", value=info["unidade"])
-    emb.add_field(name="De", value=info["patente"])
+    emb.add_field(name="De", value=patente)
     emb.add_field(name="Para", value=nova)
-    emb.add_field(name="Apreensões (informadas)", value=resp["apreensoes"] or "-")
-    emb.add_field(name="Apreensões pelo /apreensao", value=str(pelo_bot))
-    emb.add_field(name="Tempo de PM", value=resp["tempo"] or "-")
-    if resp["mentorias"]:
-        emb.add_field(name="Mentorias", value=resp["mentorias"])
-    emb.add_field(name="Motivo", value=resp["obs"] or "Cumpri os requisitos", inline=False)
+    emb.add_field(name="Motivo", value=f"Cumpriu os requisitos (apreensões contadas no {fonte})", inline=False)
     emb.add_field(name="Solicitante", value=i.user.mention)
     emb.set_footer(text=f"promo:{i.user.id}|sol:{i.user.id}")
     await ch.send(embed=emb, view=PromocaoView(), allowed_mentions=SEM_MENCAO)
-    await i.followup.send(f"✅ Pedido enviado: **{info['patente']} → {nova}**. Você recebe uma mensagem no privado "
-                          "quando ele for avaliado.", ephemeral=True)
+    await i.followup.send(f"✅ Você cumpre os requisitos para **{nova}**!\n" + "\n".join(linhas) +
+                          "\n\nSeu pedido foi enviado. Você recebe uma mensagem no privado quando ele for avaliado.",
+                          ephemeral=True)
 
 
 @bot.tree.command(name="painel_promocao", description="Posta o botão para o policial pedir promoção (RH / Alto Comando)")
