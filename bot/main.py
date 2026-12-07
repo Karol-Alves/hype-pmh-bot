@@ -481,7 +481,7 @@ class ConfirmaView(BaseView):
         self.stop()
 
 
-async def executar_exoneracao(guild, pessoa, nome, id_, linha, motivo, quem, tem_bl, td, rot):
+async def executar_exoneracao(guild, pessoa, nome, id_, linha, motivo, quem, tem_bl, td, rot, responsavel=None):
     """Planilha primeiro (se falhar, levanta e nada acontece no Discord). Devolve lista de avisos."""
     problemas = []
     plan = P(guild)
@@ -492,7 +492,8 @@ async def executar_exoneracao(guild, pessoa, nome, id_, linha, motivo, quem, tem
     ch = canal_de("exoneracoes", guild)
     if ch:
         await ch.send(f"**EXONERAÇÃO**\n- Nome: {nome}\n- ID: {id_ or '?'}\n- Motivo: {motivo}"
-                      + (f"\n- BL: {rot}" if tem_bl else ""), allowed_mentions=SEM_MENCAO)
+                      + (f"\n- BL: {rot}" if tem_bl else "") + f"\n- Responsável: {responsavel or quem}",
+                      allowed_mentions=SEM_MENCAO)
     try:
         if tem_bl:
             ate = datetime.now(timezone.utc) + td
@@ -539,7 +540,7 @@ async def exoneracao(i: discord.Interaction, pessoa: discord.Member, motivo: str
 
     try:
         problemas = await executar_exoneracao(i.guild, pessoa, nome, id_, linha, motivo, i.user.display_name,
-                                              tem_bl, td, rot)
+                                              tem_bl, td, rot, i.user.mention)
     except Exception as e:  # noqa
         log.exception("planilha")
         return await i.edit_original_response(
@@ -649,7 +650,7 @@ class ExoneracaoP3View(BaseView):
             td, rot = regras.parse_duracao(c["Duração"]) if tem_bl else (None, None)
             linha = await asyncio.to_thread(P(i.guild).buscar_por_id, c["ID"])
             problemas = await executar_exoneracao(i.guild, pessoa, c["Nome"], c["ID"], linha, c["Motivo"],
-                                                  i.user.display_name, tem_bl, td, rot)
+                                                  i.user.display_name, tem_bl, td, rot, i.user.mention)
             emb.color = discord.Color.dark_red()
             emb.add_field(name="Resultado", value=f"✅ Exonerado, aprovado por {i.user.mention}", inline=False)
             if problemas:

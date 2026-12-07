@@ -276,7 +276,7 @@ class TestExoneracao(Base):
         self.assertIn(("remover", 13), self.plan.chamadas)
         self.assertTrue(any(c[0] == "registrar_exoneracao" for c in self.plan.chamadas))
         self.assertEqual(self.c_exo.send.call_args.args[0],
-                         "**EXONERAÇÃO**\n- Nome: Edu Eps\n- ID: 5\n- Motivo: Inatividade")
+                         "**EXONERAÇÃO**\n- Nome: Edu Eps\n- ID: 5\n- Motivo: Inatividade\n- Responsável: <@900>")
 
     async def test_com_bl_bane_e_agenda_desban(self):
         await self.rodar(tem_bl=True, duracao="7 D")
