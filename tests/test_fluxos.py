@@ -691,6 +691,23 @@ class TestRebaixar(Base):
         self.assertIn("já é Aluno", i.followup.send.call_args.args[0])
 
 
+class TestTextos(Base):
+    async def test_texto_apreensao(self):
+        i = inter(self.comum, self.g)
+        await main.texto_apreensao(i)
+        self.assertIn("Só o RH", i.response.send_message.call_args.args[0])
+        i = inter(self.admin, self.g)
+        i.channel = canal()
+        async def hist(limit=None):
+            if False:
+                yield None
+        i.channel.history = hist
+        await main.texto_apreensao(i)
+        emb = i.channel.send.call_args.kwargs["embed"]
+        self.assertIn("/apreensao", emb.description)
+        self.assertIn("marcado (@)", emb.description)
+
+
 class TestAjudaEFicha(Base):
     async def test_ajuda(self):
         i = inter(self.comum, self.g)
