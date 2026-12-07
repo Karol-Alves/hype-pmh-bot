@@ -39,6 +39,7 @@ class FakePlan:
     def buscar_por_id(self, id_): return self.ids.get(str(id_))
     def inserir(self, *a): self._r("inserir", *a); return 99
     def marcar_police_pass(self, l): self._r("police_pass", l)
+    def atualizar_cadastro(self, *a): self._r("atualizar", *a); return 30
     def remover(self, l): self._r("remover", l)
     def registrar_exoneracao(self, *a):
         if self.falhar_exoneracao: raise RuntimeError("planilha fora")
@@ -246,6 +247,47 @@ class TestRegistro(Base):
         await main.AprovacaoView().aprovar(i, None)
         self.assertNotIn("👮 | Police Pass", [r.name for r in alvo.add_roles.call_args.args])
         self.assertFalse(any(c[0] == "police_pass" for c in self.plan.chamadas))
+
+    async def test_atualizar_dados_pede_e_rh_aprova(self):
+        self.plan.ids["5"] = 13
+        self.comum.nick = "5 | Edu Eps"
+        i = inter(self.comum, self.g)
+        await main.RegistroView().atualizar(i, None)
+        view = i.response.send_message.call_args.kwargs["view"]
+        self.assertEqual(view.unidade_atual, "RPM")
+        view.unidade = "GAT"
+        i = inter(self.comum, self.g)
+        await view.continuar(i, None)
+        modal = i.response.send_modal.call_args.args[0]
+        modal.nome, modal.id_novo = NS(value="Edu  Novo"), NS(value="55")
+        i = inter(self.comum, self.g)
+        await modal.on_submit(i)
+        emb = self.c_aprov.send.call_args.kwargs["embed"]
+        c = {f.name: f.value for f in emb.fields}
+        self.assertEqual(c["ID"], "~~5~~ → **55**")
+        self.assertEqual(c["Unidade"], "~~RPM~~ → **GAT**")
+        # RH aprova: planilha, apelido e cargo de unidade
+        alvo = membro(901, "5 | Edu Eps", [role("RPM")]); self.g.members[901] = alvo
+        self.g.roles += [role("RPM"), role("GAT")]
+        emb.footer.text = emb.footer.text.replace(f"uid:{self.comum.id}", "uid:901")
+        i = inter(self.admin, self.g); i.message = NS(id=777, embeds=[emb], edit=AsyncMock())
+        await main.AtualizacaoView().aprovar(i, None)
+        self.assertIn(("atualizar", 13, "55", "Edu Novo", "GAT"), self.plan.chamadas)
+        alvo.edit.assert_awaited_with(nick="55 | Edu Novo", reason="Atualização de cadastro")
+        self.assertEqual([r.name for r in alvo.remove_roles.call_args.args], ["RPM"])
+        self.assertEqual(alvo.add_roles.call_args.args[0].name, "GAT")
+
+    async def test_atualizar_dados_sem_mudanca_e_sem_registro(self):
+        self.comum.nick = "sem id"
+        i = inter(self.comum, self.g)
+        await main.RegistroView().atualizar(i, None)
+        self.assertIn("Não te achei", i.response.send_message.call_args.args[0])
+        self.plan.ids["5"] = 13
+        modal = main.AtualizarModal(self.plan.linha_info, "RPM", "RPM")
+        modal.nome, modal.id_novo = NS(value="Edu Eps"), NS(value="5")
+        i = inter(self.comum, self.g)
+        await modal.on_submit(i)
+        self.assertIn("Nada mudou", i.response.send_message.call_args.args[0])
 
     async def test_aprovar_id_duplicado_nao_insere(self):
         self.g.members[901] = membro(901)

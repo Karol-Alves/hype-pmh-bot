@@ -231,6 +231,23 @@ class Planilha:
         self.ws.delete_rows(linha + 1 if nova <= linha else linha)
         return self._ordenar_e_achar(nova if nova <= linha else nova - 1, info["id"])
 
+    def atualizar_cadastro(self, linha, novo_id, novo_nome, nova_unidade):
+        """Troca ID, nome e unidade. Se a nova unidade fica em outro bloco (ex.: RPM -> GAT), move a
+        linha inteira (cursos, funções, punições, status e data vão junto). Devolve a linha final."""
+        info = self.ler_linha(linha)
+        txt_unid = self.texto_unidade(nova_unidade, linha)
+        if regras.grupo_bloco(info["patente"], info["unidade"]) == regras.grupo_bloco(info["patente"], nova_unidade):
+            self.ws.batch_update([{"range": _a1(linha, c), "values": [[v]]} for c, v in
+                                  ((C_ID, str(novo_id)), (C_NOME, novo_nome), (C_UNIDADE, txt_unid))],
+                                 value_input_option="RAW")
+            return self._ordenar_e_achar(linha, novo_id)
+        valores = self._linha_crua(linha)
+        valores[C_ID - C_ID], valores[C_NOME - C_ID], valores[C_UNIDADE - C_ID] = str(novo_id), novo_nome, txt_unid
+        nova, _ = self._abrir_linha(info["patente"], nova_unidade)
+        self.ws.update(range_name="C%d:AF%d" % (nova, nova), values=[valores], value_input_option="RAW")
+        self.ws.delete_rows(linha + 1 if nova <= linha else linha)
+        return self._ordenar_e_achar(nova if nova <= linha else nova - 1, novo_id)
+
     def _ordenar_e_achar(self, linha, id_):
         try:
             self.ordenar_bloco_da_linha(linha)

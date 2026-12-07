@@ -51,7 +51,7 @@ class HypeBot(discord.Client):
                 Planilha, config.SHEET_ID, cred, config.ABA_TESTE, config.PREFIXO_TESTE, "Policia")
         except Exception:  # noqa  (sem modo de teste o bot continua funcionando no servidor principal)
             log.exception("nao consegui preparar a aba de teste")
-        for v in (RegistroView(), AprovacaoView(), ExoneracaoP3View(), AusenciaView(), PedirAusenciaView(), PromocaoView(),
+        for v in (RegistroView(), AprovacaoView(), AtualizacaoView(), ExoneracaoP3View(), AusenciaView(), PedirAusenciaView(), PromocaoView(),
                   SolicitarPromocaoView(), CursoView(), RebaixamentoView()):
             self.add_view(v)
         if config.email_robo():
@@ -329,6 +329,178 @@ class RegistroView(BaseView):
     @discord.ui.button(label="Registrar-se", emoji="📝", style=discord.ButtonStyle.primary, custom_id="reg:abrir")
     async def abrir(self, interaction: discord.Interaction, _):
         await interaction.response.send_modal(RegistroModal())
+
+    @discord.ui.button(label="Atualizar dados", emoji="✏️", style=discord.ButtonStyle.secondary,
+                       custom_id="reg:atualizar")
+    async def atualizar(self, i: discord.Interaction, _):
+        id_ = regras.id_do_apelido(_apelido(i.user))
+        linha = await asyncio.to_thread(P(i.guild).buscar_por_id, id_) if id_ else None
+        if not linha:
+            return await i.response.send_message(
+                "❌ Não te achei na planilha (seu apelido precisa ser `ID | Nome`). Se ainda não é registrado, "
+                "clique em **Registrar-se**; se não, fale com o RH.", ephemeral=True)
+        info = await asyncio.to_thread(P(i.guild).ler_linha, linha)
+        view = AtualizarView(i.user.id, info)
+        await i.response.send_message(
+            f"**Seus dados hoje:** ID {info['id']} · {info['nome']} · {view.unidade_atual}\n"
+            "**1.** Se mudou de **unidade**, escolha a nova no menu (se não mudou, deixe como está).\n"
+            "**2.** Clique em **Continuar** e corrija o **nome** e/ou o **ID**.\n"
+            "O pedido vai para o RH aprovar. Para mudar de **patente**, use o painel de promoção.",
+            view=view, ephemeral=True)
+
+
+UNIDADE_REGISTRO_DE = {v: k for k, v in regras.UNIDADE_PLANILHA.items()}   # PEN -> PENAL
+
+
+class AtualizarView(BaseView):
+    def __init__(self, user_id, info):
+        super().__init__(timeout=600)
+        self.user_id, self.info = user_id, info
+        u = info["unidade"].strip().upper()
+        self.unidade_atual = UNIDADE_REGISTRO_DE.get(u, u)
+        self.unidade = self.unidade_atual
+        sel = discord.ui.Select(placeholder=f"Unidade (atual: {self.unidade_atual})", options=[
+            discord.SelectOption(label=u, default=(u == self.unidade_atual)) for u in regras.UNIDADES_REGISTRO])
+        sel.callback = self._u
+        self.add_item(sel)
+
+    async def _u(self, i: discord.Interaction):
+        self.unidade = i.data["values"][0]
+        await i.response.defer()
+
+    @discord.ui.button(label="Continuar", emoji="➡️", style=discord.ButtonStyle.success, row=1)
+    async def continuar(self, i: discord.Interaction, _):
+        await i.response.send_modal(AtualizarModal(self.info, self.unidade_atual, self.unidade))
+
+
+class AtualizarModal(discord.ui.Modal, title="Atualizar meus dados"):
+    nome = discord.ui.TextInput(label="Nome e sobrenome (igual ao da cidade)", max_length=40)
+    id_novo = discord.ui.TextInput(label="ID (só números)", max_length=7)
+
+    def __init__(self, info, unidade_atual, unidade):
+        super().__init__()
+        self.info, self.unidade_atual, self.unidade = info, unidade_atual, unidade
+        self.nome.default, self.id_novo.default = info["nome"], info["id"]
+
+    async def on_submit(self, i: discord.Interaction):
+        nome = " ".join(self.nome.value.split())
+        id_ = re.sub(r"\D", "", self.id_novo.value or "")
+        if not id_ or len(nome.split()) < 2:
+            return await i.response.send_message("❌ Coloque **nome e sobrenome** e o **ID só com números**. "
+                                                 "Clique em **Continuar** de novo.", ephemeral=True)
+        if (nome, id_, self.unidade) == (self.info["nome"], self.info["id"], self.unidade_atual):
+            return await i.response.send_message("Nada mudou nos seus dados. 🙂", ephemeral=True)
+        await i.response.defer(ephemeral=True)
+        if id_ != self.info["id"] and await asyncio.to_thread(P(i.guild).buscar_por_id, id_):
+            return await i.followup.send(f"❌ O ID **{id_}** já é de outra pessoa na planilha. Fale com o RH.",
+                                         ephemeral=True)
+        ch = canal_de("aprovacao", i.guild)
+        if ch is None:
+            return await i.followup.send("Canal de aprovação não configurado. Avise o RH.", ephemeral=True)
+
+        def linha(antes, depois):
+            return depois if antes == depois else f"~~{antes}~~ → **{depois}**"
+        emb = discord.Embed(title="✏️ Atualização de cadastro", color=discord.Color.orange(),
+                            description="RH / Alto Comando: confira e aprove.",
+                            timestamp=datetime.now(timezone.utc))
+        emb.add_field(name="Usuário", value=i.user.mention)
+        emb.add_field(name="Patente", value=self.info["patente"])
+        emb.add_field(name="ID", value=linha(self.info["id"], id_))
+        emb.add_field(name="Nome", value=linha(self.info["nome"], nome))
+        emb.add_field(name="Unidade", value=linha(self.unidade_atual, self.unidade))
+        nome = nome.replace("|", "")
+        emb.set_footer(text=f"uid:{i.user.id}|{self.info['id']}|{id_}|{nome}|{self.unidade_atual}|{self.unidade}")
+        await ch.send(embed=emb, view=AtualizacaoView(), allowed_mentions=SEM_MENCAO)
+        await i.followup.send("✅ Pedido de atualização enviado! Você recebe a resposta no privado.", ephemeral=True)
+
+
+class AtualizacaoView(BaseView):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    async def _checar(self, i):
+        if not await bot.pode_aprovar(i.user, "registro"):
+            await i.response.send_message("Só o RH e o Alto Comando aprovam atualizações.", ephemeral=True)
+            return False
+        if i.message.id in bot._em_andamento:
+            await i.response.send_message("Esse pedido já está sendo processado, aguarde.", ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.button(label="Aprovar", emoji="✔️", style=discord.ButtonStyle.success, custom_id="atu:aprovar")
+    async def aprovar(self, i: discord.Interaction, _):
+        if not await self._checar(i):
+            return
+        bot._em_andamento.add(i.message.id)
+        try:
+            await i.response.defer()
+            emb = i.message.embeds[0]
+            uid, id_velho, id_novo, nome, unid_velha, unid_nova = emb.footer.text.split(":", 1)[1].split("|")
+            uid = int(uid)
+            plan = P(i.guild)
+            linha = await asyncio.to_thread(plan.buscar_por_id, id_velho)
+            if not linha:
+                return await i.followup.send(f"❌ Não achei o ID {id_velho} na planilha. Recuse este pedido.",
+                                             ephemeral=True)
+            if id_novo != id_velho and await asyncio.to_thread(plan.buscar_por_id, id_novo):
+                return await i.followup.send(f"❌ O ID {id_novo} já está na planilha. Recuse este pedido.",
+                                             ephemeral=True)
+            nova = await asyncio.to_thread(plan.atualizar_cadastro, linha, id_novo, nome,
+                                           regras.UNIDADE_PLANILHA.get(unid_nova, unid_nova))
+            avisos = await _atualizar_discord(i.guild, uid, id_novo, nome, unid_velha, unid_nova)
+            emb.color = discord.Color.green()
+            emb.add_field(name="Resultado", value=f"✅ Aprovado por {i.user.mention} (linha {nova} da planilha)",
+                          inline=False)
+            if avisos:
+                emb.add_field(name="Atenção", value="\n".join(avisos), inline=False)
+            await i.message.edit(embed=emb, view=None)
+            await avisar_dm(i.guild, uid, "✅ Seus dados na Polícia Militar Hype foram **atualizados**: "
+                                          f"{regras.apelido(id_novo, nome)} ({unid_nova}).")
+        except Exception as e:  # noqa
+            log.exception("erro ao aprovar atualizacao")
+            await i.followup.send(msg_erro(e), ephemeral=True)
+        finally:
+            bot._em_andamento.discard(i.message.id)
+
+    @discord.ui.button(label="Recusar", emoji="✖️", style=discord.ButtonStyle.danger, custom_id="atu:recusar")
+    async def recusar(self, i: discord.Interaction, _):
+        if not await self._checar(i):
+            return
+        msg = i.message
+
+        async def concluir(i2, motivo):
+            emb = msg.embeds[0]
+            emb.color = discord.Color.red()
+            emb.add_field(name="Resultado", value=f"❌ Recusado por {i2.user.mention}\n**Motivo:** {motivo}",
+                          inline=False)
+            await msg.edit(embed=emb, view=None)
+            await i2.response.send_message("Pedido recusado.", ephemeral=True)
+            uid = int(emb.footer.text.split(":", 1)[1].split("|")[0])
+            await avisar_dm(i2.guild, uid, f"❌ Seu pedido de atualização de dados foi recusado.\n**Motivo:** {motivo}")
+        await i.response.send_modal(MotivoModal(concluir))
+
+
+async def _atualizar_discord(guild, uid, id_, nome, unid_velha, unid_nova):
+    """Apelido novo e, se trocou de unidade, troca o cargo de unidade. Devolve avisos."""
+    avisos = []
+    membro = guild.get_member(uid) or await guild.fetch_member(uid)
+    try:
+        if unid_velha != unid_nova:
+            def cargos(u):
+                u = regras.SUBDIVISAO_DE.get(u, u)
+                return [c for c in (achar_cargo(guild, n) for n in regras.CARGOS_UNIDADE.get(u, [u])) if c]
+            tirar = [r for r in cargos(unid_velha) if r in membro.roles]
+            novos = cargos(unid_nova)
+            if tirar:
+                await membro.remove_roles(*tirar, reason="Atualização de cadastro")
+            if novos:
+                await membro.add_roles(novos[0], reason="Atualização de cadastro")
+            else:
+                avisos.append(f"Não achei o cargo **{unid_nova}** no Discord; dê à mão.")
+        await membro.edit(nick=regras.apelido(id_, nome), reason="Atualização de cadastro")
+    except discord.Forbidden:
+        avisos.append("Não consegui trocar cargo/apelido: o cargo **PMH Bot** precisa ficar acima dos outros.")
+    return avisos
 
 
 class RegistroModal(discord.ui.Modal, title="Registro na Polícia Militar Hype"):
@@ -1624,7 +1796,9 @@ async def ajuda(i: discord.Interaction):
 def embed_painel():
     return discord.Embed(title="📋 Registro - Polícia Militar Hype", color=COR,
                          description="Clique em **Registrar-se** e preencha seu **nome e sobrenome** (igual ao da "
-                                     "cidade) e seu **ID**. Depois escolha a patente e a unidade.")
+                                     "cidade) e seu **ID**. Depois escolha a patente e a unidade.\n\n"
+                                     "Já é registrado e mudou de **nome, ID ou unidade**? Clique em "
+                                     "**Atualizar dados**.")
 
 
 async def repostar_texto(ch, chave):

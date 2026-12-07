@@ -176,6 +176,23 @@ class TestPlanilha(unittest.TestCase):
         self.assertEqual(ws.g[(20, C_NOME)], "Iris Iota")       # bloco TOR ficou certo
         self.assertEqual(p.buscar_por_id("9"), 20)
 
+    def test_atualizar_cadastro_mesmo_bloco(self):
+        p, ws, _ = montar()
+        final = p.atualizar_cadastro(14, "66", "Fabi Nova", "RPM")
+        self.assertEqual(ws.g[(final, C_ID)], "66")
+        self.assertEqual(ws.g[(final, C_NOME)], "Fabi Nova")
+        self.assertIsNone(p.buscar_por_id("6"))
+
+    def test_atualizar_cadastro_troca_unidade_move_linha(self):
+        p, ws, _ = montar()
+        ws.set(14, C_PUNICAO[0], True)
+        final = p.atualizar_cadastro(14, "6", "Fabi Zeta", "TOR")   # soldado da RPM vai para a TOR
+        self.assertEqual(ws.g[(final, C_NOME)], "Fabi Zeta")
+        self.assertEqual(ws.g[(final, C_UNIDADE)], "TOR")
+        self.assertIs(ws.g[(final, C_PUNICAO[0])], True)
+        self.assertEqual(p.ids_da_planilha().count("6"), 1)
+        self.assertEqual(p.buscar_por_id("5"), 13)                 # RPM continua certa
+
     def test_remover(self):
         p, ws, _ = montar()
         p.remover(13)
