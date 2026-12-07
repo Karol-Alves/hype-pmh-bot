@@ -81,7 +81,7 @@ def instalar_discord():
     class TextInput:
         def __init__(self, **k): self.value = ""
     class Select:
-        def __init__(self, placeholder=None, options=None): self.options, self.callback = options, None
+        def __init__(self, placeholder=None, options=None, **k): self.options, self.callback = options, None
 
     def button(**k):
         return lambda f: f

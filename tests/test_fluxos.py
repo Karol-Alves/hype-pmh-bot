@@ -70,6 +70,11 @@ class FakePlan:
     def registrar_apreensao(self, oficiais, desc, prova, quem, quando): self._r("apreensao", oficiais, prova); return 3
     def apreensoes_entre(self, a, b): return self.regs_apreensao
     def apreensoes_de(self, id_): return [main.datetime.now(main.timezone.utc)] * 3
+    # cursos
+    def nomes_cursos(self): return ["A.B", "A.C", "M.D", "P.N", "APH", "G.C"]
+    def marcar_cursos(self, l, idx): self._r("cursos", l, list(idx))
+    def log_curso(self, *a): self._r("log_curso", *a)
+    def ordenar_bloco_da_linha(self, l): self._r("ordenar", l)
 
 
 def role(nome): return NS(name=nome)
@@ -606,6 +611,45 @@ class TestPainelPromocao(Base):
         i = inter(membro(77, "Sem Id"), self.g)
         await main.SolicitarPromocaoView().solicitar(i, None)
         self.assertIn("registro", i.response.send_message.call_args.args[0])
+
+
+class TestPunicaoECurso(Base):
+    def nivel(self, v): return NS(value=v)
+
+    async def test_p1_da_cargo_punicao(self):
+        self.g.roles.append(role("Punição 1"))
+        alvo = membro(5, "5 | Edu Eps")
+        i = inter(self.admin, self.g)
+        await main.advertencia(i, alvo, self.nivel("P1"), "atraso")
+        self.assertEqual(alvo.add_roles.call_args.args[0].name, "Punição 1")
+        self.assertIn("Punição 1", i.followup.send.call_args.args[0])
+
+    async def test_verbal_nao_da_cargo(self):
+        self.g.roles.append(role("Punição 1"))
+        alvo = membro(5, "5 | Edu Eps")
+        await main.advertencia(inter(self.admin, self.g), alvo, self.nivel("Verbal"), "atraso")
+        alvo.add_roles.assert_not_awaited()
+
+    async def test_curso_do_painel_ate_a_planilha(self):
+        instrutor = membro(950, "3 | Ana Instrutora", [role("GIP")])
+        self.assertTrue(main.eh_instrutor(instrutor))
+        self.assertFalse(main.eh_instrutor(self.comum))
+        emb = main.embed_curso(950, ["A.B", "APH"], {})
+        msg = NS(id=700, embeds=[emb], edit=AsyncMock())
+        aluno = membro(5, "5 | Edu Eps")
+        i = inter(aluno, self.g); i.message = msg
+        await main.CursoView().entrar(i, None)
+        emb = i.response.edit_message.call_args.kwargs["embed"]
+        self.assertIn("<@5> (5 | Edu Eps)", emb.description)
+        msg.embeds = [emb]
+        i = inter(self.comum, self.g); i.message = msg          # quem nao e o instrutor nao finaliza
+        await main.CursoView().finalizar(i, None)
+        self.assertFalse(any(c[0] == "cursos" for c in self.plan.chamadas))
+        i = inter(instrutor, self.g); i.message = msg
+        await main.CursoView().finalizar(i, None)
+        self.assertIn(("cursos", 13, [0, 4]), self.plan.chamadas)
+        self.assertIn(("ordenar", 13), self.plan.chamadas)
+        self.assertIn("1 participante", msg.edit.call_args.kwargs["embed"].fields[0].value)
 
 
 class TestAjudaEFicha(Base):

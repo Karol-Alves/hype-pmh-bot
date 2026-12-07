@@ -476,3 +476,22 @@ class Planilha:
                 except ValueError:
                     continue
         return [d for _, d in datas]
+
+    # ----- cursos (painel /curso) -----
+    def nomes_cursos(self):
+        """Nomes das colunas de cursos (cabeçalho da linha 5: A.B, A.C, M.D, P.N, APH, G.C)."""
+        r = self.ws.get("%s5:%s5" % (_a1(5, C_CURSOS[0])[:-1], _a1(5, C_CURSOS[1])[:-1]))
+        nomes = [str(x).strip() for x in (r[0] if r else [])]
+        padrao = regras.NOMES_CURSOS
+        return [nomes[k] if k < len(nomes) and nomes[k] else padrao[k] for k in range(len(padrao))]
+
+    def marcar_cursos(self, linha, indices):
+        """Marca as caixas dos cursos (indices 0..5) na linha, com o valor que a caixa usa."""
+        marcado, _ = self.valores_caixa(linha)
+        itens = [{"range": _a1(linha, C_CURSOS[0] + k), "values": [[marcado]]} for k in indices]
+        if itens:
+            self.ws.batch_update(itens, value_input_option="RAW")
+
+    def log_curso(self, cursos, instrutor, participantes):
+        self._aba("Bot_Cursos", ["Data", "Curso(s)", "Instrutor", "Participantes (ID)"]).append_row(
+            [datetime.now(BR).strftime("%d/%m/%Y %H:%M"), ", ".join(cursos), instrutor, ", ".join(participantes)])
