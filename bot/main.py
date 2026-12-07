@@ -1274,14 +1274,14 @@ class ApreensaoModal(discord.ui.Modal, title="Boletim de apreensão"):
     id_infrator = discord.ui.TextInput(label="ID do infrator", placeholder="Ex.: 6700", max_length=12)
     descricao = discord.ui.TextInput(label="Descrição", style=discord.TextStyle.paragraph, max_length=500,
                                      placeholder="O que aconteceu na abordagem / apreensão")
-    reducao = discord.ui.TextInput(label="Redução (%) - deixe vazio se não tiver", required=False,
+    reducao = discord.ui.TextInput(label="Redução (%) - só com advogado", required=False,
                                    placeholder="Ex.: 20", max_length=5)
     motivo_reducao = discord.ui.TextInput(label="Motivo da redução", required=False, max_length=150,
                                           placeholder="Ex.: réu primário, colaborou")
 
-    def __init__(self, foto, extras, artigos):
+    def __init__(self, foto, extras, artigos, advogado=False):
         super().__init__()
-        self.foto, self.extras, self.artigos = foto, extras, artigos
+        self.foto, self.extras, self.artigos, self.advogado = foto, extras, artigos, advogado
 
     async def on_submit(self, i: discord.Interaction):
         porcento = codigo_penal.ler_porcentagem(self.reducao.value)
@@ -1295,7 +1295,7 @@ class ApreensaoModal(discord.ui.Modal, title="Boletim de apreensão"):
         await registrar_boletim(i, self.foto, self.extras, {
             "infrator": self.infrator.value.strip(), "id": self.id_infrator.value.strip(),
             "artigos": self.artigos, "descricao": self.descricao.value.strip(),
-            "reducao": porcento, "motivo_reducao": motivo})
+            "reducao": porcento, "motivo_reducao": motivo, "advogado": self.advogado})
 
 
 def resumo_artigos(nums) -> str:
@@ -1313,6 +1313,7 @@ class ArtigosView(BaseView):
         super().__init__(timeout=900)
         self.user_id, self.foto, self.extras = user_id, foto, extras
         self.escolha = {}
+        self.advogado = False
         self.menus = []
         for k, bloco in enumerate(codigo_penal.grupos()):
             sel = discord.ui.Select(
@@ -1327,8 +1328,10 @@ class ArtigosView(BaseView):
         return sorted(n for v in self.escolha.values() for n in v)
 
     def texto(self):
-        return ("**Escolha os artigos** nos menus abaixo (pode marcar vários em cada um). "
-                "Depois clique em **Continuar**.\n\n" + resumo_artigos(self.artigos()))
+        return ("**Escolha os artigos** nos menus abaixo (pode marcar vários em cada um), marque se o infrator "
+                "tem **advogado** e clique em **Continuar**.\n"
+                "⚠️ Redução de pena só com advogado.\n\n"
+                f"**Advogado:** {'Sim' if self.advogado else 'Não'}\n" + resumo_artigos(self.artigos()))
 
     def _escolher(self, k, sel):
         async def cb(i: discord.Interaction):
@@ -1339,11 +1342,17 @@ class ArtigosView(BaseView):
             await i.response.edit_message(content=self.texto()[:1900], view=self)
         return cb
 
+    @discord.ui.button(label="Advogado: Não", emoji="⚖️", style=discord.ButtonStyle.secondary, row=4)
+    async def alternar_advogado(self, i: discord.Interaction, botao):
+        self.advogado = not self.advogado
+        botao.label = f"Advogado: {'Sim' if self.advogado else 'Não'}"
+        await i.response.edit_message(content=self.texto()[:1900], view=self)
+
     @discord.ui.button(label="Continuar", emoji="➡️", style=discord.ButtonStyle.success, row=4)
     async def continuar(self, i: discord.Interaction, _):
         if not self.artigos():
             return await i.response.send_message("Escolha pelo menos **um artigo** nos menus.", ephemeral=True)
-        await i.response.send_modal(ApreensaoModal(self.foto, self.extras, self.artigos()))
+        await i.response.send_modal(ApreensaoModal(self.foto, self.extras, self.artigos(), self.advogado))
 
 
 @bot.tree.command(name="apreensao", description="Registra uma apreensão: anexe o print, escolha os artigos e preencha o boletim")
@@ -1383,8 +1392,12 @@ async def registrar_boletim(i: discord.Interaction, foto, extras, campos):
     lista = "\n".join(f"• {codigo_penal.rotulo(n)}" for n in nums)
     cabeca = (f"**INFRATOR:** {campos['infrator']}\n**ID:** {campos['id']}\n"
               f"**OFICIAIS ENVOLVIDOS:** {' '.join(mencoes)}\n")
-    fim = f"\n**DESCRIÇÃO:** {campos['descricao']}\n\n"
+    fim = f"\n**DESCRIÇÃO:** {campos['descricao']}\n**ADVOGADO:** {'Sim' if campos.get('advogado') else 'Não'}\n\n"
     porcento = campos.get("reducao") or 0
+    sem_adv = bool(porcento) and not campos.get("advogado")
+    if sem_adv:
+        avisos.append("Redução de pena só vale com advogado, e você marcou que o infrator **não tem advogado**.")
+        fim += "⚠️ Redução aplicada sem advogado.\n"
     if porcento:
         pena_f, multa_f = codigo_penal.aplicar_reducao(pena, multa, porcento)
         fim += (f"**REDUÇÃO:** {porcento}% ({campos.get('motivo_reducao') or 'sem motivo'})\n"
@@ -1835,9 +1848,10 @@ TEXTOS_CANAL = {
         "**1.** Digite `/apreensao` aqui no chat.",
         "**2.** No campo `foto`, anexe o **print da apreensão** (obrigatório).",
         "**3.** Em `oficial2`, `oficial3` e `oficial4`, marque quem participou com você.",
-        "**4.** Escolha os **artigos** nos menus (aparece o código penal inteiro, com pena e multa) e clique "
-        "em **Continuar**.",
-        "**5.** Preencha infrator, ID e descrição. Se tiver **redução**, informe a porcentagem e o motivo.",
+        "**4.** Escolha os **artigos** nos menus (aparece o código penal inteiro, com pena e multa), marque "
+        "se o infrator tem **advogado** e clique em **Continuar**.",
+        "**5.** Preencha infrator, ID e descrição. Se tiver **redução**, informe a porcentagem e o motivo "
+        "(⚠️ redução só com advogado).",
         "A pena e a multa são somadas sozinhas, já com a redução.",
         "O bot posta o boletim neste canal marcando todos os oficiais.",
         "⚠️ Só conta para o ranking e para a promoção quem estiver **marcado (@)** no registro.",

@@ -579,10 +579,15 @@ class TestApreensao(Base):
         txt = i.response.edit_message.call_args.kwargs["content"]
         self.assertIn("**Pena:** 45 minutos · **Multa:** $41.500", txt)
         self.assertTrue(view.menus[0].options[5].default)
+        i = inter(self.comum, self.g); botao = NS(label="Advogado: Não")
+        await view.alternar_advogado(i, botao)
+        self.assertEqual(botao.label, "Advogado: Sim")
+        self.assertIn("**Advogado:** Sim", i.response.edit_message.call_args.kwargs["content"])
         i = inter(self.comum, self.g)
         await view.continuar(i, None)
         modal = i.response.send_modal.call_args.args[0]
         self.assertEqual(modal.artigos, [6, 42, 47])
+        self.assertTrue(modal.advogado)
 
     async def test_boletim_no_canal_com_mencoes(self):
         self.comum.nick = "5 | Edu Eps"
@@ -626,8 +631,17 @@ class TestApreensao(Base):
         self.assertIn("0 a 100", i.response.send_message.call_args.args[0])
         ch.send.assert_not_called()
         i = inter(self.comum, self.g)
-        await modal("20%", "réu primário").on_submit(i)
+        await modal("20%", "réu primário").on_submit(i)            # sem advogado: registra, mas avisa
         txt = ch.send.call_args.args[0]
+        self.assertIn("**ADVOGADO:** Não", txt)
+        self.assertIn("⚠️ Redução aplicada sem advogado.", txt)
+        self.assertIn("só vale com advogado", i.followup.send.call_args.args[0])
+        m = modal("20", "réu primário"); m.advogado = True
+        i = inter(self.comum, self.g)
+        await m.on_submit(i)
+        txt = ch.send.call_args.args[0]
+        self.assertIn("**ADVOGADO:** Sim", txt)
+        self.assertNotIn("sem advogado", txt)
         self.assertIn("**REDUÇÃO:** 20% (réu primário)", txt)
         self.assertIn("**PENA:** 20 minutos (sem redução: 25)", txt)
         self.assertTrue(txt.endswith("**MULTA:** $16.800 (sem redução: $21.000)"))
