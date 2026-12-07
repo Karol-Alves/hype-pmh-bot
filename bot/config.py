@@ -29,6 +29,16 @@ CH_RANKING = _canal("CHANNEL_RANKING_ID")              # opcional (padrao: canal
 CH_ADVERTENCIAS = _canal("CHANNEL_ADVERTENCIAS_ID", "advertencias")   # onde o bot posta as advertencias
 CH_PROMOCOES = _canal("CHANNEL_PROMOCOES_ID", "promocoes")            # onde o bot publica as promocoes aprovadas
 SHEET_ID = os.getenv("SHEET_ID", "")
+# Servidor de teste (ex.: "palmeiras"): qualquer servidor que NAO seja o GUILD_ID usa a aba de teste,
+# uma copia da Policia criada sozinha, e abas auxiliares com o prefixo abaixo. A planilha real nao e tocada.
+ABA_TESTE = os.getenv("ABA_TESTE", "Teste - Policia")
+PREFIXO_TESTE = os.getenv("PREFIXO_TESTE", "Teste_")
+# nomes padrao dos canais (usados no servidor de teste, e no principal quando a variavel do canal esta vazia)
+NOMES_CANAIS = {
+    "registro": "registro", "aprovacao": "aprovacoes-bot", "exoneracoes": "exoneracoes",
+    "ausencias": "logs-ausencia", "conferencia": "aprovacoes-bot", "apreensoes": "registro-apreensao",
+    "ranking": "registro-apreensao", "advertencias": "advertencias", "promocoes": "promocoes",
+}
 APPROVER_ROLE_NAMES = [n.strip().lower() for n in
                        os.getenv("APPROVER_ROLE_NAMES", "Alto Comando,RH,Comando RH").split(",") if n.strip()]
 POLICIA_ROLE_NAME = os.getenv("POLICIA_ROLE_NAME", "Polícia")

@@ -8,17 +8,37 @@ e apreensões com ranking semanal por unidade, tudo gravando direto na planilha
 > Teste primeiro em um servidor de teste.
 
 ## Comandos
+Digite `/ajuda` no Discord para ver tudo explicado. Resumo:
+
 | Comando | Quem usa | O que faz |
 |---|---|---|
-| botão **Registrar-se** (painel) | qualquer pessoa | formulário → validação → aprovação → linha no bloco certo + cargos + apelido `ID \| Nome` |
-| `/painel_registro` | Alto Comando / RH | posta o botão no canal atual |
-| `/exoneracao pessoa motivo tem_bl [duracao]` | Alto Comando / RH | pede confirmação; sem BL expulsa, com BL bane (`7 D`, `2 M`); remove da planilha e grava na aba Exoneração (criada se não existir) |
-| `/advertencia pessoa nivel motivo` | Alto Comando / RH | Verbal: só registra (`Bot_Advertencias`). P1/P2: marca o checkbox. **P3: só abre pedido de exoneração**, executado apenas com aprovação humana |
-| `/ausencia tempo motivo` | qualquer policial | vira **pedido**; o RH/Alto Comando clica em *Validar* ou *Recusar*. Só depois de validada a planilha fica `AUSÊNCIA`; volta a `ATIVO` sozinha no fim do prazo. Pedido não avaliado até o fim do prazo expira |
-| `/promocao pessoa motivo` | comandantes, RH, Alto Comando | só sobe **um degrau** (Aluno → Soldado → Cabo → 3º Sargento → ...), exige os 4 cursos básicos (A.B, A.C, M.D, P.N); vai para aprovação; ao aprovar troca a patente (movendo a linha de bloco se precisar), troca o cargo e registra quem pediu e quem aprovou (`Bot_Promocoes`) |
-| `/apreensao foto descricao [oficial2..4]` | qualquer policial | foto obrigatória; dá crédito a todos os oficiais citados (`Bot_Apreensoes`) |
-| `/ranking_apreensoes [atual\|anterior]` | qualquer pessoa | ranking da semana separado por unidade |
-| `/aprovador adicionar\|remover\|listar` | **só** cargos Alto Comando / RH | lista extra de quem pode aprovar cada função (aba `Bot_Config`, trancada para edição manual) |
+| botão **Registrar-se** (painel) | qualquer pessoa | nome e ID → escolhe patente e unidade → RH aprova → linha no bloco certo + cargos + apelido `ID \| Nome` + aviso no privado |
+| `/ajuda` | todos | explica cada comando |
+| `/minha_ficha` | todos | patente, unidade, status, cursos, apreensões e o que falta para a próxima patente |
+| `/apreensao foto [oficial2..4]` | todos | anexa o print; abre um formulário (infrator, RG, crimes, pena e multa, atenuantes); posta o boletim no #registro-apreensão marcando os oficiais |
+| `/ausencia dias motivo` | todos | pedido de 1 a 60 dias; o RH valida e a planilha fica `AUSÊNCIA`; volta a `ATIVO` sozinha |
+| `/promocao pessoa autorizado_por motivo` | comandantes, RH, Alto Comando | sobe um degrau, exige os 4 cursos básicos, vai para aprovação |
+| `/advertencia pessoa nivel motivo` | RH / Alto Comando | Verbal registra; P1/P2 marcam a caixa; P3 abre pedido de exoneração |
+| `/exoneracao pessoa motivo tem_bl [duracao]` | RH / Alto Comando | confirma, tira da planilha, expulsa ou bane por um tempo |
+| `/ranking_apreensoes` | RH / Alto Comando | ranking da semana por unidade |
+| `/aprovador` | RH / Alto Comando | libera alguém para aprovar pedidos |
+| `/painel_registro` | RH / Alto Comando | posta o botão de registro |
+| `/configurar_teste` | admin do servidor de teste | cria os cargos e canais que faltam no servidor de teste |
+
+Toda recusa pede um **motivo**, que aparece no pedido e vai para a pessoa no privado.
+
+## Servidor de teste (ex.: "palmeiras")
+O bot funciona em qualquer servidor em que estiver. **Fora do servidor da PM (`GUILD_ID`) ele grava só na aba
+`Teste - Policia`** (cópia da Policia, criada sozinha) e nas abas `Teste_Bot_...`. A planilha real não muda.
+1. Convide o PMH Bot para o servidor de teste (dê a ele permissão de administrador lá, é só teste).
+2. Rode `/configurar_teste`: ele cria os cargos (Alto Comando, RH, patentes, unidades, Polícia) e os canais
+   (registro, aprovacoes-bot, exoneracoes, advertencias, promocoes, registro-apreensao, logs-ausencia),
+   te dá o cargo Alto Comando e posta o painel de registro.
+3. Teste à vontade. Para recomeçar do zero, apague a aba `Teste - Policia`: ela é recriada no próximo deploy.
+
+## Planilha: caixas de seleção
+As caixas da aba Policia usam valores de **texto** (`VERDADEIRO` / `FALSO`). O bot lê o valor da própria caixa
+e grava o mesmo texto; gravar `TRUE/FALSE` deixava a célula inválida e quebrava a ordenação da aba Página7.
 
 Rotinas automáticas: desbanimento (5 min), fim de ausência (15 min), conferência diária do cargo Polícia x planilha
 (só relatório) e ranking de apreensões toda segunda às 00:05.
