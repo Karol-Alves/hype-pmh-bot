@@ -40,6 +40,7 @@ class FakePlan:
     def inserir(self, *a): self._r("inserir", *a); return 99
     def marcar_police_pass(self, l): self._r("police_pass", l)
     def atualizar_cadastro(self, *a): self._r("atualizar", *a); return 30
+    def trocar_id_historico(self, *a): self._r("historico", *a); return 4
     def remover(self, l): self._r("remover", l)
     def registrar_exoneracao(self, *a):
         if self.falhar_exoneracao: raise RuntimeError("planilha fora")
@@ -273,6 +274,7 @@ class TestRegistro(Base):
         i = inter(self.admin, self.g); i.message = NS(id=777, embeds=[emb], edit=AsyncMock())
         await main.AtualizacaoView().aprovar(i, None)
         self.assertIn(("atualizar", 13, "55", "Edu Novo", "GAT"), self.plan.chamadas)
+        self.assertIn(("historico", "5", "55", "Edu Novo"), self.plan.chamadas)
         alvo.edit.assert_awaited_with(nick="55 | Edu Novo", reason="Atualização de cadastro")
         self.assertEqual([r.name for r in alvo.remove_roles.call_args.args], ["RPM"])
         self.assertEqual(alvo.add_roles.call_args.args[0].name, "GAT")

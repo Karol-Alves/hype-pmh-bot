@@ -193,6 +193,20 @@ class TestPlanilha(unittest.TestCase):
         self.assertEqual(p.ids_da_planilha().count("6"), 1)
         self.assertEqual(p.buscar_por_id("5"), 13)                 # RPM continua certa
 
+    def test_trocar_id_historico(self):
+        p, ws, sh = montar()
+        ap = sh.add_worksheet("Bot_Apreensoes")
+        for c, v in enumerate(["Protocolo", "Data", "ID", "Nome"], 1): ap.set(1, c, v)
+        for r, (i, n) in enumerate([("5", "Edu Eps"), ("6", "Fabi"), ("5", "Edu Eps")], 2):
+            ap.set(r, 1, r); ap.set(r, 3, i); ap.set(r, 4, n)
+        cu = sh.add_worksheet("Bot_Cursos")
+        for c, v in enumerate(["Data", "Curso", "Instrutor", "Participantes (ID)"], 1): cu.set(1, c, v)
+        cu.set(2, 4, "6, 5, 77")
+        self.assertEqual(p.trocar_id_historico("5", "55", "Edu Novo"), 3)
+        self.assertEqual((ap.g[(2, 3)], ap.g[(2, 4)], ap.g[(4, 3)]), ("55", "Edu Novo", "55"))
+        self.assertEqual(ap.g[(3, 3)], "6")                       # de outra pessoa: não mexe
+        self.assertEqual(cu.g[(2, 4)], "6, 55, 77")
+
     def test_remover(self):
         p, ws, _ = montar()
         p.remover(13)

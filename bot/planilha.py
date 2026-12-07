@@ -248,6 +248,40 @@ class Planilha:
         self.ws.delete_rows(linha + 1 if nova <= linha else linha)
         return self._ordenar_e_achar(nova if nova <= linha else nova - 1, novo_id)
 
+    # abas de histórico: (aba, coluna do ID, coluna do nome) - colunas 1-based
+    HISTORICO_POR_ID = [("Bot_Apreensoes", 3, 4), ("Bot_Ausencias", 2, 3), ("Bot_Promocoes", 2, 3),
+                        ("Bot_Rebaixamentos", 2, 3), ("Bot_Advertencias", 2, 3)]
+
+    def trocar_id_historico(self, id_velho, id_novo, nome_novo):
+        """Passa o histórico do ID antigo para o novo (apreensões, ausências, promoções, rebaixamentos,
+        advertências e participantes de cursos). Não cria abas que não existem. Devolve quantas linhas mudou."""
+        id_velho, id_novo = str(id_velho).strip(), str(id_novo).strip()
+        total = 0
+        abas = self.HISTORICO_POR_ID + [("Bot_Cursos", 4, None)]
+        for aba, c_id, c_nome in abas:
+            try:
+                ws = self.sh.worksheet(getattr(self, "prefixo", "") + aba)
+            except gspread.WorksheetNotFound:
+                continue
+            itens = []
+            for n, r in enumerate(ws.get_all_values()[1:], start=2):
+                if len(r) < c_id:
+                    continue
+                cel = str(r[c_id - 1])
+                if c_nome is None:                          # cursos: lista "5, 40, 77"
+                    ids = [x.strip() for x in cel.split(",")]
+                    if id_velho in ids:
+                        novo = ", ".join(id_novo if x == id_velho else x for x in ids)
+                        itens.append({"range": _a1(n, c_id), "values": [[novo]]})
+                elif cel.strip() == id_velho:
+                    itens.append({"range": _a1(n, c_id), "values": [[id_novo]]})
+                    if nome_novo:
+                        itens.append({"range": _a1(n, c_nome), "values": [[nome_novo]]})
+            if itens:
+                ws.batch_update(itens, value_input_option="RAW")
+                total += len(itens) if c_nome is None or not nome_novo else len(itens) // 2
+        return total
+
     def _ordenar_e_achar(self, linha, id_):
         try:
             self.ordenar_bloco_da_linha(linha)

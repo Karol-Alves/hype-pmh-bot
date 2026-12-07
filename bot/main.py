@@ -448,6 +448,15 @@ class AtualizacaoView(BaseView):
             nova = await asyncio.to_thread(plan.atualizar_cadastro, linha, id_novo, nome,
                                            regras.UNIDADE_PLANILHA.get(unid_nova, unid_nova))
             avisos = await _atualizar_discord(i.guild, uid, id_novo, nome, unid_velha, unid_nova)
+            if id_novo != id_velho:                       # apreensões, ausências etc. passam para o ID novo
+                try:
+                    n = await asyncio.to_thread(plan.trocar_id_historico, id_velho, id_novo, nome)
+                    if n:
+                        avisos.append(f"Histórico passado para o ID novo ({n} registro(s)).")
+                except Exception:  # noqa
+                    log.exception("trocar id no historico")
+                    avisos.append(f"Não consegui passar o histórico do ID {id_velho} para o {id_novo}; "
+                                  "troque à mão nas abas Bot_.")
             emb.color = discord.Color.green()
             emb.add_field(name="Resultado", value=f"✅ Aprovado por {i.user.mention} (linha {nova} da planilha)",
                           inline=False)
