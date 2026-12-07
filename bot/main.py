@@ -488,6 +488,8 @@ async def publicar_registro(i: discord.Interaction, uid, nome, id_, patente, uni
         pub.add_field(name="Unidade", value=unidade)
         pub.set_footer(text=f"Aprovado por {i.user.display_name}")
         await ch.send(embed=pub, allowed_mentions=SEM_MENCAO)
+        if await apagar_paineis_antigos(ch):               # o painel sobe com os posts: traz de volta para baixo
+            await ch.send(embed=embed_painel(), view=RegistroView())
     except Exception:  # noqa
         log.exception("nao consegui publicar o registro")
 
@@ -847,6 +849,10 @@ async def publicar_ausencia(i: discord.Interaction, pedido: discord.Embed, aus, 
         pub.add_field(name="Motivo", value=c.get("Motivo", "-"), inline=False)
         pub.set_footer(text=f"Validada por {i.user.display_name}")
         await ch.send(embed=pub, allowed_mentions=SEM_MENCAO)
+        titulo, linhas = TEXTOS_CANAL["ausencia"]
+        if await apagar_paineis_antigos(ch, titulo):       # o aviso com o botão volta para baixo
+            await ch.send(embed=discord.Embed(title=titulo, color=COR, description="\n".join(linhas)),
+                          view=PedirAusenciaView())
     except Exception:  # noqa
         log.exception("nao consegui publicar a ausencia")
 

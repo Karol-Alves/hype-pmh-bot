@@ -209,11 +209,19 @@ class TestRegistro(Base):
 
     async def test_aprovado_aparece_no_canal_de_registro(self):
         c_reg = canal(); main.bot.canais[10] = c_reg
+        antigo = main.bot.user; self.addCleanup(setattr, main.bot, "user", antigo); main.bot.user = NS(id=1)
+        painel = NS(author=NS(id=1), embeds=[NS(title="📋 Registro - Polícia Militar Hype")], content="",
+                    delete=AsyncMock())
+        async def hist(limit=None):
+            yield painel
+        c_reg.history = hist
         self.g.members[901] = membro(901)
         i = inter(self.admin, self.g); i.message = self.pedido()
         await main.AprovacaoView().aprovar(i, None)
-        pub = c_reg.send.call_args.kwargs["embed"]
+        pub = c_reg.send.call_args_list[0].kwargs["embed"]
         self.assertEqual(pub.title, "📝 Novo registro na PM")
+        painel.delete.assert_awaited()                              # painel antigo some...
+        self.assertIsInstance(c_reg.send.call_args.kwargs["view"], main.RegistroView)   # ...e volta embaixo
         c = {f.name: f.value for f in pub.fields}
         self.assertEqual((c["Policial"], c["ID"], c["Patente"]), ("<@901>", "40", "Cabo"))
 
