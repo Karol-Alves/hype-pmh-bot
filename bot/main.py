@@ -825,8 +825,9 @@ async def encerrar_ausencias():
 # =====================================================================
 # conferencia diaria (somente relatorio, nao altera nada) - so no servidor principal
 # =====================================================================
-@tasks.loop(hours=24)
+@tasks.loop(time=dtime(hour=12, minute=0, tzinfo=BR))
 async def conferencia_diaria():
+    """Uma vez por dia, ao meio-dia (Brasília). Antes rodava a cada reinício do bot, por isso aparecia toda hora."""
     await bot.wait_until_ready()   # nao roda antes do bot carregar os servidores
     try:
         guild = bot.get_guild(config.GUILD_ID)
