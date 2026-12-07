@@ -553,6 +553,7 @@ async def exoneracao(i: discord.Interaction, pessoa: discord.Member, motivo: str
 # =====================================================================
 @tasks.loop(minutes=5)
 async def desbanir_vencidos():
+    await bot.wait_until_ready()   # nao roda antes do bot carregar os servidores
     for guild, plan in _contextos():
         try:
             for linha, uid in sorted(await asyncio.to_thread(plan.bans_vencidos), reverse=True):
@@ -784,6 +785,7 @@ class AusenciaView(BaseView):
 
 @tasks.loop(minutes=15)
 async def encerrar_ausencias():
+    await bot.wait_until_ready()   # nao roda antes do bot carregar os servidores
     for guild, plan in _contextos():
         try:
             ch = canal_de("ausencias", guild)
@@ -808,8 +810,11 @@ async def encerrar_ausencias():
 # =====================================================================
 @tasks.loop(hours=24)
 async def conferencia_diaria():
+    await bot.wait_until_ready()   # nao roda antes do bot carregar os servidores
     try:
         guild = bot.get_guild(config.GUILD_ID)
+        if guild is None:
+            return
         cargo = achar_cargo(guild, config.POLICIA_ROLE_NAME)
         if cargo is None:
             return
@@ -1121,6 +1126,7 @@ async def ranking_apreensoes(i: discord.Interaction, semana: Optional[app_comman
 @tasks.loop(time=dtime(hour=0, minute=5, tzinfo=BR))
 async def ranking_semanal():
     """Toda segunda 00:05 (Brasília) posta o ranking da semana que acabou."""
+    await bot.wait_until_ready()   # nao roda antes do bot carregar os servidores
     agora = datetime.now(BR)
     if agora.weekday() != 0:
         return
