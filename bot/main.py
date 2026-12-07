@@ -825,6 +825,10 @@ async def encerrar_ausencias():
 # =====================================================================
 # conferencia diaria (somente relatorio, nao altera nada) - so no servidor principal
 # =====================================================================
+def eh_staff(membro) -> bool:
+    return any("staff" in r.name.lower() for r in getattr(membro, "roles", []))
+
+
 @tasks.loop(time=dtime(hour=12, minute=0, tzinfo=BR))
 async def conferencia_diaria():
     """Uma vez por dia, ao meio-dia (Brasília). Antes rodava a cada reinício do bot, por isso aparecia toda hora."""
@@ -838,6 +842,8 @@ async def conferencia_diaria():
             return
         no_discord = {}
         for m in cargo.members:
+            if eh_staff(m):          # staff da cidade (HYPE | STAFF) não entra na conferência
+                continue
             id_ = regras.id_do_apelido(_apelido(m))
             no_discord[id_ or f"sem-id:{m.id}"] = m
         so_d, so_p = regras.comparar_ids([k for k in no_discord if not k.startswith("sem-id")],

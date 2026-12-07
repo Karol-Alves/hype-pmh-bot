@@ -420,11 +420,13 @@ class TestAusenciaERotinas(Base):
         self.assertEqual(apagadas, [3, 2])     # de baixo para cima, para nao deslocar linhas
 
     async def test_conferencia(self):
-        cargo_membros = [membro(1, "5 | Edu Eps"), membro(2, "9 | Novo Sem Planilha"), membro(3, "semid")]
+        cargo_membros = [membro(1, "5 | Edu Eps"), membro(2, "9 | Novo Sem Planilha"), membro(3, "semid"),
+                         membro(4, "CMP | Trufa", [role("HYPE | STAFF")]), membro(6, "101 | Staff Um", [role("HYPE | STAFF")])]
         self.g.roles[0].members = cargo_membros
         await main.conferencia_diaria.coro()
         txt = self.c_aprov.send.call_args.args[0]
         self.assertIn("(9)", txt); self.assertIn("77", txt); self.assertIn("<@3>", txt)
+        self.assertNotIn("<@4>", txt); self.assertNotIn("(101)", txt)     # staff fica de fora
 
 
 class TestCanalPorNome(Base):
