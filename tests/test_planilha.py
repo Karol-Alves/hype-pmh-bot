@@ -47,7 +47,8 @@ class TestCaixasTexto(unittest.TestCase):
                 continue
             self.assertEqual(ws.g.get((nova, c)), "FALSO", c)
         self.assertEqual(ws.g[(nova, C_UNIDADE)], "GRR")
-        self.assertRegex(ws.g[(nova, C_DATA)], r"^\d{2}/\d{2}$")
+        self.assertIsInstance(ws.g[(nova, C_DATA)], int)          # data de verdade (serial), nao texto
+        self.assertGreater(ws.g[(nova, C_DATA)], 46000)
 
     def test_marcar_punicao_usa_verdadeiro(self):
         p, ws, sh = montar()
@@ -55,6 +56,19 @@ class TestCaixasTexto(unittest.TestCase):
         p.marcar_punicao(13, 2)
         self.assertEqual(ws.g[(13, C_PUNICAO[0] + 1)], "VERDADEIRO")
         self.assertTrue(p.punicao_marcada(13, 2))
+
+
+class TestNovoMembroVaiParaOFim(unittest.TestCase):
+    def test_aluno_sem_curso_fica_depois_dos_que_entraram_antes(self):
+        p, ws, sh = montar()
+        sh.validacoes = {"Q": ("BOOLEAN", ["VERDADEIRO", "FALSO"])}
+        for c in range(C_CURSOS[0], C_CURSOS[1] + 1):    # Fabi (linha 14) sem cursos e com data antiga (serial)
+            ws.set(14, c, "FALSO")
+        ws.set(14, C_DATA, 46345); ws.set(14, C_PATENTE, "🔰 | Aluno")
+        nova = p.inserir("60", "Rodolfo Rdg", "Aluno", "RPM")
+        nomes = [ws.g.get((r, C_NOME)) for r in range(13, 17)]
+        self.assertEqual(nomes[:3], ["Edu Eps", "Fabi Zeta", "Rodolfo Rdg"])
+        self.assertEqual(nova, 15)
 
 
 class TestPlanilha(unittest.TestCase):
@@ -84,7 +98,7 @@ class TestPlanilha(unittest.TestCase):
         self.assertEqual(ws.g[(25, C_UNIDADE)], "GAT")
         self.assertEqual(ws.g[(25, C_PATENTE)], "︿ | Soldado ")      # texto exato do menu
         self.assertEqual(ws.g[(25, C_STATUS)], "ATIVO")
-        self.assertRegex(ws.g[(25, C_DATA)], r"^\d{2}/\d{2}$")      # mesmo formato da planilha (dd/mm)
+        self.assertIsInstance(ws.g[(25, C_DATA)], int)                 # data de verdade, como na planilha
         for a, b in (C_CURSOS, C_FUNCOES, C_PUNICAO):
             for c in range(a, b + 1):
                 self.assertIs(ws.g[(25, c)], False)
