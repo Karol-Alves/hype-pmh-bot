@@ -869,10 +869,7 @@ async def publicar_ausencia(i: discord.Interaction, pedido: discord.Embed, aus, 
         pub.add_field(name="Motivo", value=c.get("Motivo", "-"), inline=False)
         pub.set_footer(text=f"Validada por {i.user.display_name}")
         await ch.send(embed=pub, allowed_mentions=SEM_MENCAO)
-        titulo, linhas = TEXTOS_CANAL["ausencia"]
-        if await apagar_paineis_antigos(ch, titulo):       # o aviso com o botão volta para baixo
-            await ch.send(embed=discord.Embed(title=titulo, color=COR, description="\n".join(linhas)),
-                          view=PedirAusenciaView())
+        await repostar_texto(ch, "ausencia")               # o aviso com o botão volta para baixo
     except Exception:  # noqa
         log.exception("nao consegui publicar a ausencia")
 
@@ -1487,6 +1484,7 @@ async def registrar_boletim(i: discord.Interaction, foto, extras, campos):
     if ch:
         msg = await ch.send(boletim[:1900], file=await foto.to_file(), allowed_mentions=SEM_MENCAO)
         prova = getattr(msg, "jump_url", prova)
+        await repostar_texto(ch, "apreensao")
     resumo = f"{campos['infrator']} (ID {campos['id']}) - " + ", ".join(f"Art. {n}" for n in nums)
     proto = await asyncio.to_thread(plan.registrar_apreensao, oficiais, resumo, prova,
                                     i.user.display_name, datetime.now(timezone.utc).isoformat())
@@ -1627,6 +1625,17 @@ def embed_painel():
     return discord.Embed(title="📋 Registro - Polícia Militar Hype", color=COR,
                          description="Clique em **Registrar-se** e preencha seu **nome e sobrenome** (igual ao da "
                                      "cidade) e seu **ID**. Depois escolha a patente e a unidade.")
+
+
+async def repostar_texto(ch, chave):
+    """Traz o aviso do canal (/texto-<chave>) de volta para baixo, se ele já estava postado lá."""
+    try:
+        titulo, linhas = TEXTOS_CANAL[chave]
+        if await apagar_paineis_antigos(ch, titulo):
+            extra = {"view": PedirAusenciaView()} if chave == "ausencia" else {}
+            await ch.send(embed=discord.Embed(title=titulo, color=COR, description="\n".join(linhas)), **extra)
+    except Exception:  # noqa
+        log.exception("nao consegui repostar o texto do canal")
 
 
 async def apagar_paineis_antigos(ch, marca="Registro - Polícia Militar Hype"):

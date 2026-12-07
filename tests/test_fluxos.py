@@ -653,6 +653,17 @@ class TestApreensao(Base):
         self.assertIn("• Art. 6 - Fugir de Abordagem de Autoridade Policial", txt)
         self.assertTrue(txt.endswith("**PENA:** 25 minutos\n**MULTA:** $21.000"))
         self.assertIn("file", ch.send.call_args.kwargs)            # a foto vem depois do texto
+        # com o aviso do canal já postado, ele volta para baixo depois do boletim
+        antigo = main.bot.user; self.addCleanup(setattr, main.bot, "user", antigo); main.bot.user = NS(id=1)
+        aviso = NS(author=NS(id=1), embeds=[NS(title="📌 Como registrar uma apreensão")], content="",
+                   delete=AsyncMock())
+        async def hist(limit=None):
+            yield aviso
+        ch.history = hist
+        i = inter(self.comum, self.g)
+        await modal.on_submit(i)
+        aviso.delete.assert_awaited()
+        self.assertEqual(ch.send.call_args.kwargs["embed"].title, "📌 Como registrar uma apreensão")
         reg = [c for c in self.plan.chamadas if c[0] == "apreensao"][0]
         self.assertEqual(reg[2], "https://msg")
 
