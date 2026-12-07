@@ -6,7 +6,11 @@ from datetime import timedelta
 PATENTES = ["Coronel", "Ten. Coronel", "Major", "Capitão", "1º Tenente", "2º Tenente",
             "Aspirante", "Subtenente", "1º Sargento", "2º Sargento", "3º Sargento",
             "Cabo", "Soldado", "Aluno"]
-UNIDADES_REGISTRO = ["RPM", "TOR", "GRR", "GAT"]
+UNIDADES_REGISTRO = ["RPM", "TOR", "GRR", "GAT", "PENAL"]
+# nome que aparece no menu do registro -> texto da unidade na planilha (o menu da planilha usa "PEN")
+UNIDADE_PLANILHA = {"PENAL": "PEN"}
+# cargos do Discord que valem para a unidade (tenta na ordem)
+CARGOS_UNIDADE = {"PENAL": ["PENAL", "PEN"], "PEN": ["PENAL", "PEN"]}
 SUBDIVISAO_DE = {"COTH": "TOR"}   # GAT agora e unidade propria (cargo GAT)
 PARTICULAS = {"de", "da", "do", "das", "dos", "di", "e"}
 

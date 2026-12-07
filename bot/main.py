@@ -400,7 +400,8 @@ class AprovacaoView(BaseView):
             if await asyncio.to_thread(plan.buscar_por_id, id_):
                 return await i.followup.send(f"❌ O ID {id_} já está na planilha. Recuse este pedido.",
                                              ephemeral=True)
-            linha = await asyncio.to_thread(plan.inserir, id_, nome, patente, unidade)
+            linha = await asyncio.to_thread(plan.inserir, id_, nome, patente,
+                                            regras.UNIDADE_PLANILHA.get(unidade, unidade))
             avisos = await _aplicar_cargos(i.guild, uid, id_, nome, patente, unidade)
             emb = i.message.embeds[0]
             emb.color = discord.Color.green()
@@ -439,11 +440,13 @@ class AprovacaoView(BaseView):
 async def _aplicar_cargos(guild: discord.Guild, uid: int, id_, nome, patente, unidade):
     avisos = []
     membro = guild.get_member(uid) or await guild.fetch_member(uid)
-    alvos = [config.POLICIA_ROLE_NAME, patente, regras.SUBDIVISAO_DE.get(unidade, unidade)]
+    u = regras.SUBDIVISAO_DE.get(unidade, unidade)
+    alvos = [[config.POLICIA_ROLE_NAME], [patente], regras.CARGOS_UNIDADE.get(u, [u])]
     cargos = []
-    for n in alvos:
-        r = achar_cargo(guild, n)
-        (cargos.append(r) if r else avisos.append(f"Não achei o cargo **{n}** no Discord; dê esse cargo à mão."))
+    for nomes in alvos:
+        r = next((c for c in (achar_cargo(guild, n) for n in nomes) if c), None)
+        (cargos.append(r) if r else
+         avisos.append(f"Não achei o cargo **{nomes[0]}** no Discord; dê esse cargo à mão."))
     try:
         if cargos:
             await membro.add_roles(*cargos, reason="Registro aprovado")
@@ -1236,7 +1239,7 @@ async def painel_registro(i: discord.Interaction):
 # /configurar_teste: monta o servidor de teste (cargos e canais que faltam). Nunca roda no servidor da PM.
 # =====================================================================
 CARGOS_TESTE = ["Alto Comando", "RH", "Comando - RPM", "3º Sargento", "Cabo", "Soldado", "Aluno",
-                "RPM", "TOR", "GRR", "GAT", config.POLICIA_ROLE_NAME]
+                "RPM", "TOR", "GRR", "GAT", "PENAL", config.POLICIA_ROLE_NAME]
 CANAIS_TESTE = ["registro", "aprovacoes-bot", "exoneracoes", "advertencias", "promocoes", "registro-apreensao",
                 "logs-ausencia"]
 
