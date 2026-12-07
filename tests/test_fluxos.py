@@ -423,10 +423,10 @@ class TestAusenciaERotinas(Base):
         i = inter(de_fora, self.g)
         await main.PedirAusenciaView().abrir(i, None)
         i.response.send_modal.assert_not_called()
-        self.assertIn("Polícia", i.response.send_message.call_args.args[0])
+        self.assertIn("não tem permissão", i.response.send_message.call_args.args[0])
         i = inter(de_fora, self.g)
         await main.ausencia(i, 3, "viagem")
-        self.assertIn("Polícia", i.response.send_message.call_args.args[0])
+        self.assertIn("não tem permissão", i.response.send_message.call_args.args[0])
         self.c_aus.send.assert_not_called()
 
     async def test_fim_da_ausencia_volta_ativo_e_pedido_expira(self):

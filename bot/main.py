@@ -745,7 +745,7 @@ def eh_policia(membro) -> bool:
 async def pedir_ausencia(i: discord.Interaction, dias, motivo: str):
     """Usado pelo /ausencia e pelo botão "Pedir ausência" (que funciona mesmo sem permissão de comandos)."""
     if not eh_policia(i.user):
-        return await i.response.send_message("❌ Só quem tem o cargo **Polícia** pode pedir ausência.",
+        return await i.response.send_message("❌ Você não tem permissão para usar isso.",
                                              ephemeral=True)
     if not isinstance(dias, int) or not 1 <= dias <= 60:
         return await i.response.send_message("❌ Escolha de **1 a 60 dias**. Para mais tempo, fale com o RH.",
@@ -802,7 +802,7 @@ class PedirAusenciaView(BaseView):
     @discord.ui.button(label="Pedir ausência", emoji="🗓️", style=discord.ButtonStyle.primary, custom_id="aus:pedir")
     async def abrir(self, i: discord.Interaction, _):
         if not eh_policia(i.user):
-            return await i.response.send_message("❌ Só quem tem o cargo **Polícia** pode pedir ausência.",
+            return await i.response.send_message("❌ Você não tem permissão para usar isso.",
                                                  ephemeral=True)
         await i.response.send_modal(AusenciaModal())
 
