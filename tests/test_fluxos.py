@@ -591,6 +591,7 @@ class TestApreensao(Base):
         i = inter(self.comum, self.g)
         modal = main.ApreensaoModal(self.foto(), [], [6, 42])
         modal.infrator, modal.id_infrator, modal.descricao = NS(value="Fulano"), NS(value="123"), NS(value="fugiu")
+        modal.reducao, modal.motivo_reducao = NS(value=""), NS(value="")
         await modal.on_submit(i)
         txt = ch.send.call_args.args[0]
         self.assertIn("**OFICIAIS ENVOLVIDOS:** <@901>", txt)
@@ -600,6 +601,36 @@ class TestApreensao(Base):
         self.assertIn("file", ch.send.call_args.kwargs)            # a foto vem depois do texto
         reg = [c for c in self.plan.chamadas if c[0] == "apreensao"][0]
         self.assertEqual(reg[2], "https://msg")
+
+    async def test_reducao_na_pena_e_multa(self):
+        cp = main.codigo_penal
+        self.assertEqual(cp.ler_porcentagem("20%"), 20)
+        self.assertEqual(cp.ler_porcentagem(""), 0)
+        self.assertIsNone(cp.ler_porcentagem("150"))
+        self.assertIsNone(cp.ler_porcentagem("abc"))
+        self.assertEqual(cp.aplicar_reducao(25, 21000, 20), (20, 16800))
+        self.comum.nick = "5 | Edu Eps"
+        ch = canal(); ch.name = "registro-apreensão"; ch.send.return_value = NS(jump_url="https://msg")
+        self.g.text_channels = [ch]
+
+        def modal(red, motivo):
+            m = main.ApreensaoModal(self.foto(), [], [6, 42])
+            m.infrator, m.id_infrator, m.descricao = NS(value="Fulano"), NS(value="123"), NS(value="fugiu")
+            m.reducao, m.motivo_reducao = NS(value=red), NS(value=motivo)
+            return m
+        i = inter(self.comum, self.g)
+        await modal("20", "").on_submit(i)                         # sem motivo: recusa
+        self.assertIn("motivo da redução", i.response.send_message.call_args.args[0])
+        i = inter(self.comum, self.g)
+        await modal("200", "x").on_submit(i)
+        self.assertIn("0 a 100", i.response.send_message.call_args.args[0])
+        ch.send.assert_not_called()
+        i = inter(self.comum, self.g)
+        await modal("20%", "réu primário").on_submit(i)
+        txt = ch.send.call_args.args[0]
+        self.assertIn("**REDUÇÃO:** 20% (réu primário)", txt)
+        self.assertIn("**PENA:** 20 minutos (sem redução: 25)", txt)
+        self.assertTrue(txt.endswith("**MULTA:** $16.800 (sem redução: $21.000)"))
 
     async def test_ranking(self):
         self.plan.regs_apreensao = [{"protocolo": "1", "id": "5", "nome": "Edu", "unidade": "RPM"},

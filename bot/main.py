@@ -1274,15 +1274,28 @@ class ApreensaoModal(discord.ui.Modal, title="Boletim de apreensão"):
     id_infrator = discord.ui.TextInput(label="ID do infrator", placeholder="Ex.: 6700", max_length=12)
     descricao = discord.ui.TextInput(label="Descrição", style=discord.TextStyle.paragraph, max_length=500,
                                      placeholder="O que aconteceu na abordagem / apreensão")
+    reducao = discord.ui.TextInput(label="Redução (%) - deixe vazio se não tiver", required=False,
+                                   placeholder="Ex.: 20", max_length=5)
+    motivo_reducao = discord.ui.TextInput(label="Motivo da redução", required=False, max_length=150,
+                                          placeholder="Ex.: réu primário, colaborou")
 
     def __init__(self, foto, extras, artigos):
         super().__init__()
         self.foto, self.extras, self.artigos = foto, extras, artigos
 
     async def on_submit(self, i: discord.Interaction):
+        porcento = codigo_penal.ler_porcentagem(self.reducao.value)
+        motivo = (self.motivo_reducao.value or "").strip()
+        if porcento is None:
+            return await i.response.send_message("❌ Na **redução**, coloque só o número de 0 a 100 (ex.: `20`). "
+                                                 "Clique em **Continuar** de novo.", ephemeral=True)
+        if porcento and not motivo:
+            return await i.response.send_message("❌ Informe o **motivo da redução**. "
+                                                 "Clique em **Continuar** de novo.", ephemeral=True)
         await registrar_boletim(i, self.foto, self.extras, {
             "infrator": self.infrator.value.strip(), "id": self.id_infrator.value.strip(),
-            "artigos": self.artigos, "descricao": self.descricao.value.strip()})
+            "artigos": self.artigos, "descricao": self.descricao.value.strip(),
+            "reducao": porcento, "motivo_reducao": motivo})
 
 
 def resumo_artigos(nums) -> str:
@@ -1370,8 +1383,15 @@ async def registrar_boletim(i: discord.Interaction, foto, extras, campos):
     lista = "\n".join(f"• {codigo_penal.rotulo(n)}" for n in nums)
     cabeca = (f"**INFRATOR:** {campos['infrator']}\n**ID:** {campos['id']}\n"
               f"**OFICIAIS ENVOLVIDOS:** {' '.join(mencoes)}\n")
-    fim = (f"\n**DESCRIÇÃO:** {campos['descricao']}\n\n"
-           f"**PENA:** {pena} minutos\n**MULTA:** {codigo_penal.dinheiro(multa)}")
+    fim = f"\n**DESCRIÇÃO:** {campos['descricao']}\n\n"
+    porcento = campos.get("reducao") or 0
+    if porcento:
+        pena_f, multa_f = codigo_penal.aplicar_reducao(pena, multa, porcento)
+        fim += (f"**REDUÇÃO:** {porcento}% ({campos.get('motivo_reducao') or 'sem motivo'})\n"
+                f"**PENA:** {pena_f} minutos (sem redução: {pena})\n"
+                f"**MULTA:** {codigo_penal.dinheiro(multa_f)} (sem redução: {codigo_penal.dinheiro(multa)})")
+    else:
+        fim += f"**PENA:** {pena} minutos\n**MULTA:** {codigo_penal.dinheiro(multa)}"
     if len(cabeca) + len(lista) + len(fim) > 1900:          # muitos artigos: lista só os números
         lista = ", ".join(f"Art. {n}" for n in nums)
     boletim = cabeca + "**ARTIGOS:**\n" + lista + fim
@@ -1469,7 +1489,7 @@ AJUDA = [
         ("Registrar-se (botão no canal de registro)", "Faz seu registro. Você preenche nome e ID, escolhe patente e "
          "unidade, e o RH aprova. Depois você recebe os cargos e o apelido `ID | Nome`."),
         ("/apreensao", "Anexe o **print** no campo `foto` e marque os outros oficiais (se tiver). Escolha os artigos "
-         "no código penal, preencha infrator, ID e descrição; pena e multa são calculadas sozinhas. "
+         "no código penal, preencha infrator, ID, descrição e a redução (se tiver); pena e multa são calculadas sozinhas. "
          "O boletim é postado no canal de apreensões."),
         ("/ausencia", "Informe quantos **dias** vai ficar fora e o motivo. O RH valida e a planilha muda para "
          "AUSÊNCIA; na volta, ela volta sozinha para ATIVO."),
@@ -1817,7 +1837,8 @@ TEXTOS_CANAL = {
         "**3.** Em `oficial2`, `oficial3` e `oficial4`, marque quem participou com você.",
         "**4.** Escolha os **artigos** nos menus (aparece o código penal inteiro, com pena e multa) e clique "
         "em **Continuar**.",
-        "**5.** Preencha infrator, ID e descrição. A pena e a multa são somadas sozinhas.",
+        "**5.** Preencha infrator, ID e descrição. Se tiver **redução**, informe a porcentagem e o motivo.",
+        "A pena e a multa são somadas sozinhas, já com a redução.",
         "O bot posta o boletim neste canal marcando todos os oficiais.",
         "⚠️ Só conta para o ranking e para a promoção quem estiver **marcado (@)** no registro.",
     ]),

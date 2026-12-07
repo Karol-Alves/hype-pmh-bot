@@ -106,3 +106,23 @@ def calcular(nums):
     """(pena total em minutos, multa total) dos artigos escolhidos."""
     nums = [n for n in nums if n in POR_NUMERO]
     return sum(POR_NUMERO[n][2] for n in nums), sum(POR_NUMERO[n][3] for n in nums)
+
+
+def aplicar_reducao(pena, multa, porcento):
+    """Desconta `porcento` (0 a 100) da pena e da multa. Arredonda para o inteiro mais próximo."""
+    fator = (100 - porcento) / 100
+    return int(pena * fator + 0.5), int(multa * fator + 0.5)
+
+
+def ler_porcentagem(texto):
+    """'20', '20%', '12,5' -> número entre 0 e 100; vazio -> 0; inválido -> None."""
+    t = (texto or "").strip().replace("%", "").replace(",", ".").strip()
+    if not t:
+        return 0
+    try:
+        v = float(t)
+    except ValueError:
+        return None
+    if not 0 <= v <= 100:
+        return None
+    return int(v) if v == int(v) else v
