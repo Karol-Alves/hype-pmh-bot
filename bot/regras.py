@@ -115,6 +115,12 @@ def proxima_patente(patente):
     return PATENTES[i - 1] if i > 0 else None
 
 
+def patente_abaixo(patente):
+    """Rebaixamento: desce um degrau (Cabo -> Soldado). Aluno nao tem para onde descer."""
+    i = PATENTES.index(patente)
+    return PATENTES[i + 1] if i + 1 < len(PATENTES) else None
+
+
 def identificar_blocos(linhas, primeira_linha=7):
     """linhas = [[id, _, nome, _, patente, _, unidade], ...] a partir da linha 7.
     Devolve {chave: (inicio, fim)}: o 1o bloco e OFICIAIS, o 2o SARGENTOS e os demais

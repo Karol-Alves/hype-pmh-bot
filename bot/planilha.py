@@ -495,3 +495,9 @@ class Planilha:
     def log_curso(self, cursos, instrutor, participantes):
         self._aba("Bot_Cursos", ["Data", "Curso(s)", "Instrutor", "Participantes (ID)"]).append_row(
             [datetime.now(BR).strftime("%d/%m/%Y %H:%M"), ", ".join(cursos), instrutor, ", ".join(participantes)])
+
+    def log_rebaixamento(self, id_, nome, unidade, de, para, motivo, solicitante, aprovador):
+        self._aba("Bot_Rebaixamentos", ["Data", "ID", "Nome", "Unidade", "De", "Para", "Motivo", "Solicitado por",
+                                        "Aprovado por"]).append_row(
+            [datetime.now(BR).strftime("%d/%m/%Y %H:%M"), str(id_), nome, unidade, de, para, motivo,
+             solicitante, aprovador], value_input_option="USER_ENTERED")

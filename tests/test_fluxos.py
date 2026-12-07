@@ -63,6 +63,7 @@ class FakePlan:
     def ler_linha(self, l): return dict(self.linha_info)
     def promover(self, l, nova): self._r("promover", l, nova); return 21
     def log_promocao(self, *a): self._r("log_promo", *a)
+    def log_rebaixamento(self, *a): self._r("log_rebx", *a)
     # aprovadores
     def adicionar_aprovador(self, f, uid, quem): self._r("add_aprov", f, uid); return True
     def remover_aprovador(self, f, uid): self._r("rem_aprov", f, uid); return 1
@@ -650,6 +651,40 @@ class TestPunicaoECurso(Base):
         self.assertIn(("cursos", 13, [0, 4]), self.plan.chamadas)
         self.assertIn(("ordenar", 13), self.plan.chamadas)
         self.assertIn("1 participante", msg.edit.call_args.kwargs["embed"].fields[0].value)
+
+
+class TestRebaixar(Base):
+    async def test_rh_rebaixa_na_hora(self):
+        alvo = membro(5, "5 | Edu Eps"); self.g.members[5] = alvo
+        i = inter(self.admin, self.g)
+        await main.rebaixar(i, alvo, "faltas")
+        self.assertIn(("promover", 13, "Aluno"), self.plan.chamadas)          # Soldado -> Aluno
+        self.assertEqual(alvo.remove_roles.call_args.args[0].name, "︿ | Soldado")
+        self.assertTrue(any(c[0] == "log_rebx" for c in self.plan.chamadas))
+        self.assertIn("rebaixado", i.followup.send.call_args.args[0])
+        self.assertEqual(self.c_aprov.send.await_count, 0)
+
+    async def test_comando_pede_e_rh_aprova(self):
+        alvo = membro(5, "5 | Edu Eps"); self.g.members[5] = alvo
+        cmt = membro(902, "3 | Cmt Rpm", [role("Comando - RPM")])
+        await main.rebaixar(inter(cmt, self.g), alvo, "faltas")
+        self.assertFalse(any(c[0] == "promover" for c in self.plan.chamadas))   # ainda nao vale
+        msg = NS(id=910, embeds=[self.c_aprov.send.call_args.kwargs["embed"]], edit=AsyncMock())
+        i = inter(cmt, self.g); i.message = msg
+        await main.RebaixamentoView().aprovar(i, None)                          # comando nao aprova
+        self.assertFalse(any(c[0] == "promover" for c in self.plan.chamadas))
+        i = inter(self.admin, self.g); i.message = msg
+        await main.RebaixamentoView().aprovar(i, None)
+        self.assertIn(("promover", 13, "Aluno"), self.plan.chamadas)
+
+    async def test_policial_comum_nao_usa_e_aluno_nao_desce(self):
+        i = inter(self.comum, self.g)
+        await main.rebaixar(i, membro(5, "5 | Edu Eps"), "x")
+        self.assertIn("Só o Comando", i.response.send_message.call_args.args[0])
+        self.plan.linha_info["patente"] = "Aluno"
+        i = inter(self.admin, self.g)
+        await main.rebaixar(i, membro(5, "5 | Edu Eps"), "x")
+        self.assertIn("já é Aluno", i.followup.send.call_args.args[0])
 
 
 class TestAjudaEFicha(Base):

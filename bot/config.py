@@ -38,6 +38,7 @@ NOMES_CANAIS = {
     "registro": "registro", "aprovacao": "aprovacoes-bot", "exoneracoes": "exoneracoes",
     "ausencias": "logs-ausencia", "conferencia": "aprovacoes-bot", "apreensoes": "registro-apreensao",
     "ranking": "registro-apreensao", "advertencias": "advertencias", "promocoes": "promocoes",
+    "rebaixamentos": "rebaixamento",
 }
 APPROVER_ROLE_NAMES = [n.strip().lower() for n in
                        os.getenv("APPROVER_ROLE_NAMES", "Alto Comando,RH,Comando RH").split(",") if n.strip()]

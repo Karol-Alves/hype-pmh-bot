@@ -52,7 +52,7 @@ class HypeBot(discord.Client):
         except Exception:  # noqa  (sem modo de teste o bot continua funcionando no servidor principal)
             log.exception("nao consegui preparar a aba de teste")
         for v in (RegistroView(), AprovacaoView(), ExoneracaoP3View(), AusenciaView(), PromocaoView(),
-                  SolicitarPromocaoView(), CursoView()):
+                  SolicitarPromocaoView(), CursoView(), RebaixamentoView()):
             self.add_view(v)
         if config.email_robo():
             try:
@@ -181,6 +181,7 @@ def canal_de(chave, guild=None):
             "ranking": config.CH_RANKING or config.CH_APREENSOES,
             "advertencias": config.CH_ADVERTENCIAS,
             "promocoes": config.CH_PROMOCOES,
+            "rebaixamentos": None,
         }.get(chave)
         achado = canal(ref, guild) if ref is not None else None
         return achado or canal(config.NOMES_CANAIS.get(chave), guild)
@@ -1039,6 +1040,146 @@ class PromocaoView(BaseView):
 
 
 # =====================================================================
+# /rebaixar: RH e Alto Comando rebaixam na hora; o Comando da unidade pede e o RH / Alto Comando aprova
+# =====================================================================
+async def _checar_rebaixamento(id_, guild):
+    plan = P(guild)
+    linha = await asyncio.to_thread(plan.buscar_por_id, id_)
+    if not linha:
+        return None, None, None, "Não achei essa pessoa na planilha (o apelido precisa ser `ID | Nome`)."
+    info = await asyncio.to_thread(plan.ler_linha, linha)
+    if not info["patente"]:
+        return linha, info, None, f"Não reconheci a patente da planilha: `{info['patente_txt']}`."
+    nova = regras.patente_abaixo(info["patente"])
+    if nova is None:
+        return linha, info, None, "Essa pessoa já é Aluno, não tem como rebaixar."
+    return linha, info, nova, None
+
+
+async def aplicar_rebaixamento(guild, uid, linha, info, nova, motivo, solicitante, aprovador_membro):
+    """Troca a patente na planilha e o cargo no Discord, registra e publica. Devolve (linha_final, avisos)."""
+    plan = P(guild)
+    nova_linha = await asyncio.to_thread(plan.promover, linha, nova)   # promover() só troca a patente e move o bloco
+    avisos = []
+    membro = guild.get_member(uid)
+    if membro is None:
+        avisos.append("A pessoa não está no servidor: os cargos não foram trocados.")
+    else:
+        velho, novo = achar_cargo(guild, info["patente"]), achar_cargo(guild, nova)
+        try:
+            if velho:
+                await membro.remove_roles(velho, reason="Rebaixamento")
+            if novo:
+                await membro.add_roles(novo, reason="Rebaixamento")
+            else:
+                avisos.append(f"Não achei o cargo **{nova}** no Discord; dê à mão.")
+        except discord.Forbidden:
+            avisos.append("Não consegui trocar o cargo: o cargo do PMH Bot está abaixo do de patente.")
+    await asyncio.to_thread(plan.log_rebaixamento, info["id"], info["nome"], info["unidade"], info["patente"], nova,
+                            motivo, solicitante, aprovador_membro.display_name)
+    ch = canal_de("rebaixamentos", guild)
+    if ch:
+        await ch.send(f"**REBAIXAMENTO - {datetime.now(BR):%d/%m/%Y}**\n"
+                      f"{info['patente'].upper()} ➜ {nova.upper()}\n{info['id']} | {info['nome']} ({info['unidade']})\n"
+                      f"Motivo: {motivo}\nResponsável: {aprovador_membro.mention}", allowed_mentions=SEM_MENCAO)
+    await avisar_dm(guild, uid, f"⬇️ Você foi rebaixado(a) para **{nova}**.\n**Motivo:** {motivo}")
+    return nova_linha, avisos
+
+
+@bot.tree.command(name="rebaixar", description="Rebaixa um policial uma patente (Comando pede; RH / Alto Comando aprova)")
+@app_commands.describe(pessoa="Quem será rebaixado", motivo="Motivo do rebaixamento")
+async def rebaixar(i: discord.Interaction, pessoa: discord.Member, motivo: str):
+    aprovador = await bot.pode_aprovar(i.user, "promocao")
+    if not aprovador and not await pode_pedir_promocao(i.user):
+        return await i.response.send_message("Só o Comando, o RH e o Alto Comando podem rebaixar.", ephemeral=True)
+    await i.response.defer(ephemeral=True)
+    id_ = regras.id_do_apelido(_apelido(pessoa))
+    if not id_:
+        return await i.followup.send("❌ O apelido da pessoa precisa estar no padrão `ID | Nome`.", ephemeral=True)
+    linha, info, nova, erro = await _checar_rebaixamento(id_, i.guild)
+    if erro:
+        return await i.followup.send(f"❌ {erro}", ephemeral=True)
+    if aprovador:
+        nova_linha, avisos = await aplicar_rebaixamento(i.guild, pessoa.id, linha, info, nova, motivo,
+                                                        i.user.display_name, i.user)
+        return await i.followup.send(f"✅ {info['nome']} rebaixado(a) de **{info['patente']}** para **{nova}**."
+                                     + ("\n⚠️ " + "\n⚠️ ".join(avisos) if avisos else ""), ephemeral=True)
+    ch = canal_de("aprovacao", i.guild)
+    if ch is None:
+        return await i.followup.send("❌ Não achei o canal de aprovações.", ephemeral=True)
+    emb = discord.Embed(title="⬇️ Pedido de rebaixamento", color=discord.Color.orange(),
+                        description="RH / Alto Comando: clique em **Aprovar rebaixamento** ou **Recusar**.",
+                        timestamp=datetime.now(timezone.utc))
+    emb.add_field(name="Pessoa", value=pessoa.mention)
+    emb.add_field(name="Nome", value=info["nome"])
+    emb.add_field(name="ID", value=id_)
+    emb.add_field(name="Unidade", value=info["unidade"])
+    emb.add_field(name="De", value=info["patente"])
+    emb.add_field(name="Para", value=nova)
+    emb.add_field(name="Motivo", value=motivo, inline=False)
+    emb.add_field(name="Solicitante", value=i.user.mention)
+    emb.set_footer(text=f"rebx:{pessoa.id}|sol:{i.user.id}")
+    await ch.send(embed=emb, view=RebaixamentoView(), allowed_mentions=SEM_MENCAO)
+    await i.followup.send(f"✅ Pedido enviado: {info['nome']} de **{info['patente']}** para **{nova}**. "
+                          "O RH / Alto Comando vai avaliar.", ephemeral=True)
+
+
+class RebaixamentoView(BaseView):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label="Aprovar rebaixamento", emoji="✔️", style=discord.ButtonStyle.success,
+                       custom_id="rebx:aprovar")
+    async def aprovar(self, i: discord.Interaction, _):
+        if not await bot.pode_aprovar(i.user, "promocao"):
+            return await i.response.send_message("Só o RH e o Alto Comando aprovam rebaixamentos.", ephemeral=True)
+        if i.message.id in bot._em_andamento:
+            return await i.response.send_message("Já está sendo processado, aguarde.", ephemeral=True)
+        bot._em_andamento.add(i.message.id)
+        try:
+            await i.response.defer()
+            emb = i.message.embeds[0]
+            c = _campos(emb)
+            uid = int(emb.footer.text.split("|")[0].split(":")[1])
+            linha, info, nova, erro = await _checar_rebaixamento(c["ID"], i.guild)
+            if erro or info["patente"] != c["De"] or nova != c["Para"]:
+                return await i.followup.send("❌ A planilha mudou desde o pedido: " +
+                                             (erro or f"agora está como {info['patente']}") +
+                                             ". Recuse e peça de novo.", ephemeral=True)
+            sol = emb.footer.text.split("sol:")[1] if "sol:" in emb.footer.text else "?"
+            sol_m = i.guild.get_member(int(sol)) if sol.isdigit() else None
+            nova_linha, avisos = await aplicar_rebaixamento(i.guild, uid, linha, info, nova, c["Motivo"],
+                                                            sol_m.display_name if sol_m else sol, i.user)
+            emb.color = discord.Color.orange()
+            emb.add_field(name="Resultado", value=f"✅ Aprovado por {i.user.mention} (linha {nova_linha})",
+                          inline=False)
+            if avisos:
+                emb.add_field(name="Atenção", value="\n".join(avisos), inline=False)
+            await i.message.edit(embed=emb, view=None)
+        except Exception as e:  # noqa
+            log.exception("rebaixamento")
+            await i.followup.send(msg_erro(e), ephemeral=True)
+        finally:
+            bot._em_andamento.discard(i.message.id)
+
+    @discord.ui.button(label="Recusar", emoji="✖️", style=discord.ButtonStyle.danger, custom_id="rebx:recusar")
+    async def recusar(self, i: discord.Interaction, _):
+        if not await bot.pode_aprovar(i.user, "promocao"):
+            return await i.response.send_message("Só o RH e o Alto Comando podem recusar.", ephemeral=True)
+        msg = i.message
+
+        async def concluir(i2, motivo):
+            emb = msg.embeds[0]
+            emb.color = discord.Color.light_grey()
+            emb.add_field(name="Resultado", value=f"❌ Recusado por {i2.user.mention}\n**Motivo:** {motivo}",
+                          inline=False)
+            await msg.edit(embed=emb, view=None)
+            await i2.response.send_message("Pedido recusado.", ephemeral=True)
+        await i.response.send_modal(MotivoModal(concluir))
+
+
+
+# =====================================================================
 # /apreensao: anexa o print no comando e preenche o boletim num formulário
 # =====================================================================
 class ApreensaoModal(discord.ui.Modal, title="Boletim de apreensão"):
@@ -1201,6 +1342,7 @@ AJUDA = [
     ("🎖️ Comandantes", [
         ("/promocao", "Pede a promoção de alguém para a próxima patente (exige os 4 cursos básicos). Vai para o RH "
          "aprovar."),
+        ("/rebaixar", "Pede o rebaixamento de alguém uma patente abaixo. Vai para o RH / Alto Comando aprovar."),
         ("/curso (instrutores GIP)", "Escolha os cursos que aplicou e abra o painel. Os alunos clicam em "
          "**Participei**; ao clicar em **Finalizar curso**, os cursos são marcados na planilha de todos."),
     ]),
@@ -1209,6 +1351,7 @@ AJUDA = [
          "**Recusar** pede o motivo e avisa a pessoa por mensagem privada."),
         ("/advertencia", "Verbal só registra. P1 e P2 marcam na planilha e dão o cargo Punição 1 / 2. P3 abre um "
          "pedido de exoneração."),
+        ("/rebaixar (RH e Alto Comando)", "Rebaixa na hora, troca o cargo e publica no #rebaixamento."),
         ("/exoneracao", "Tira da planilha e expulsa (ou bane por um tempo, se tiver BL). Pede confirmação antes."),
         ("/ranking_apreensoes", "Ranking da semana por unidade."),
         ("/aprovador", "Libera alguém sem cargo de RH / Alto Comando para aprovar pedidos."),
@@ -1530,6 +1673,7 @@ async def curso(i: discord.Interaction):
 CARGOS_TESTE = ["Alto Comando", "RH", "GIP", "Punição 1", "Punição 2", "Comando - RPM", "3º Sargento", "Cabo", "Soldado", "Aluno",
                 "RPM", "TOR", "GRR", "GAT", "PENAL", config.POLICIA_ROLE_NAME]
 CANAIS_TESTE = ["registro", "solicitar-promocao", "aprovacoes-bot", "exoneracoes", "advertencias", "promocoes",
+                "rebaixamento",
                 "registro-apreensao", "logs-ausencia"]
 
 
