@@ -321,8 +321,7 @@ class RegistroModal(discord.ui.Modal, title="Registro na Polícia Militar Hype")
             f"Quase lá, **{nome}** (ID {id_})!\n"
             "**1.** Escolha a sua **patente** (quem está entrando agora é **Aluno**).\n"
             "**2.** Escolha a sua **unidade**.\n"
-            "**3.** Clique em **Enviar pedido**.\n"
-            "Confira antes de enviar: depois, só o RH consegue mudar.",
+            "**3.** Clique em **Enviar pedido**.",
             view=view, ephemeral=True)
 
 
@@ -370,8 +369,8 @@ class EscolhaView(BaseView):
         emb.set_footer(text=f"uid:{self.user_id}")
         await ch.send(embed=emb, view=AprovacaoView(), allowed_mentions=SEM_MENCAO)
         await i.response.edit_message(
-            content="✅ **Pedido enviado!** O RH / Alto Comando vai avaliar. Quando aprovarem, você recebe os "
-                    "cargos e o apelido `ID | Nome` automaticamente.", view=None)
+            content="✅ **Pedido enviado!** Quando for aprovado, você recebe os cargos e o apelido `ID | Nome` "
+                    "automaticamente.", view=None)
 
 
 class AprovacaoView(BaseView):
@@ -1201,25 +1200,36 @@ async def ajuda(i: discord.Interaction):
 # painel de registro (so quando o RH quiser)
 # =====================================================================
 def embed_painel():
-    emb = discord.Embed(title="📋 Registro - Polícia Militar Hype", color=COR,
-                        description="Clique em **Registrar-se** logo abaixo.")
-    emb.add_field(name="1. Nome e sobrenome", value="Igual ao da cidade, com as iniciais maiúsculas "
-                  "(ex.: `Lucas Alves`). Sem números, apelidos ou símbolos.", inline=False)
-    emb.add_field(name="2. ID", value="O seu passaporte da cidade, só números. Cada ID só pode ser registrado "
-                  "uma vez.", inline=False)
-    emb.add_field(name="3. Patente e unidade", value="Quem está entrando agora é **Aluno**. Escolha a sua unidade.",
-                  inline=False)
-    emb.add_field(name="Depois", value="O RH / Alto Comando avalia. Quando aprovarem, você recebe os cargos e o "
-                  "apelido `ID | Nome` automaticamente e eu te aviso no privado.", inline=False)
-    return emb
+    return discord.Embed(title="📋 Registro - Polícia Militar Hype", color=COR,
+                         description="Clique em **Registrar-se** e preencha seu **nome e sobrenome** (igual ao da "
+                                     "cidade) e seu **ID**. Depois escolha a patente e a unidade.")
+
+
+async def apagar_paineis_antigos(ch):
+    """Apaga os painéis de registro que o próprio bot postou antes neste canal (para não ficar duplicado)."""
+    apagados = 0
+    try:
+        async for m in ch.history(limit=100):
+            if m.author.id != bot.user.id:
+                continue
+            titulo = m.embeds[0].title if m.embeds else ""
+            if "Registro - Polícia Militar Hype" in (titulo or "") or "Registro - Polícia Militar Hype" in (m.content or ""):
+                await m.delete()
+                apagados += 1
+    except Exception:  # noqa  (sem permissão para ler o histórico: só não apaga)
+        log.exception("nao consegui apagar paineis antigos")
+    return apagados
 
 
 @bot.tree.command(name="painel_registro", description="Posta o botão de registro neste canal (RH / Alto Comando)")
 async def painel_registro(i: discord.Interaction):
     if not await bot.pode_aprovar(i.user, "todas"):
         return await i.response.send_message("Só o RH e o Alto Comando postam o painel.", ephemeral=True)
+    await i.response.defer(ephemeral=True)
+    apagados = await apagar_paineis_antigos(i.channel)
     await i.channel.send(embed=embed_painel(), view=RegistroView())
-    await i.response.send_message("✅ Painel postado. Pode apagar o painel antigo, se tiver.", ephemeral=True)
+    await i.followup.send("✅ Painel postado." + (f" Apaguei {apagados} painel(is) antigo(s)." if apagados else ""),
+                          ephemeral=True)
 
 
 # =====================================================================
@@ -1262,6 +1272,7 @@ async def configurar_teste(i: discord.Interaction):
     reg = canal("registro", g)
     if reg is not None:
         try:
+            await apagar_paineis_antigos(reg)
             await reg.send(embed=embed_painel(), view=RegistroView())
         except discord.Forbidden:
             falhas.append("postar o painel em #registro")
