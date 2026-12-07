@@ -1391,6 +1391,8 @@ AJUDA = [
         ("/exoneracao", "Tira da planilha e expulsa (ou bane por um tempo, se tiver BL). Pede confirmação antes."),
         ("/ranking_apreensoes", "Ranking da semana por unidade."),
         ("/aprovador", "Libera alguém sem cargo de RH / Alto Comando para aprovar pedidos."),
+        ("/texto-...", "Um para cada canal (apreensao, registro, ausencia, promocao, curso, advertencia, exoneracao, "
+         "rebaixamento, aprovacoes): posta um aviso curto explicando como usar o canal; o antigo é apagado."),
         ("/painel_registro e /painel_promocao", "Postam o botão de registro ou o de pedir promoção no canal em que "
          "você estiver (o painel antigo é apagado)."),
     ]),
@@ -1700,6 +1702,127 @@ async def curso(i: discord.Interaction):
     nomes = await asyncio.to_thread(P(i.guild).nomes_cursos)
     await i.followup.send("Escolha o curso (ou os cursos) que você aplicou e clique em **Abrir painel do curso**.",
                           view=EscolhaCursoView(i.user.id, nomes), ephemeral=True)
+
+
+
+# =====================================================================
+# /texto-...: o RH / Alto Comando posta no canal um aviso curto explicando como usar aquele canal
+# =====================================================================
+TEXTOS_CANAL = {
+    "apreensao": ("📌 Como registrar uma apreensão", [
+        "**1.** Digite `/apreensao` aqui no chat.",
+        "**2.** No campo `foto`, anexe o **print da apreensão** (obrigatório).",
+        "**3.** Em `oficial2`, `oficial3` e `oficial4`, marque quem participou com você.",
+        "**4.** Envie e preencha o formulário: infrator, RG, crimes (artigos), pena e multa e atenuantes.",
+        "O bot posta o boletim neste canal marcando todos os oficiais.",
+        "⚠️ Só conta para o ranking e para a promoção quem estiver **marcado (@)** no registro.",
+    ]),
+    "ausencia": ("📌 Como pedir ausência", [
+        "**1.** Digite `/ausencia` aqui no chat.",
+        "**2.** Em `dias`, coloque quantos dias vai ficar fora (de 1 a 60).",
+        "**3.** Em `motivo`, explique o motivo.",
+        "O pedido só vale depois de validado. Você recebe a resposta no privado e, na volta, o status muda "
+        "sozinho para ATIVO.",
+    ]),
+    "promocao": ("📌 Como pedir promoção", [
+        "**1.** Clique em **Solicitar promoção** no painel deste canal.",
+        "**2.** O bot confere sozinho suas apreensões, seu tempo de PM e seus cursos básicos.",
+        "Se faltar algo, ele mostra o que falta. Se estiver tudo certo, o pedido segue para avaliação e "
+        "você recebe a resposta no privado.",
+        "Use `/minha_ficha` para ver como você está antes de pedir.",
+    ]),
+    "registro": ("📌 Como se registrar", [
+        "**1.** Clique em **Registrar-se** no painel deste canal.",
+        "**2.** Preencha seu **nome e sobrenome** igual ao da cidade (ex.: Lucas Alves) e seu **ID** (só números).",
+        "**3.** Escolha a patente (quem está entrando agora é **Aluno**) e a sua unidade, e clique em **Enviar pedido**.",
+        "Quando for aprovado, você recebe os cargos e o apelido `ID | Nome` automaticamente.",
+    ]),
+    "advertencia": ("📌 Como aplicar advertência (RH / Alto Comando)", [
+        "**1.** Digite `/advertencia` e marque a **pessoa**.",
+        "**2.** Escolha o **nível**: **Verbal** (só registra), **P1** ou **P2** (marca na planilha e dá o cargo "
+        "Punição) ou **P3** (abre um pedido de exoneração).",
+        "**3.** Escreva o **motivo**. No P3, informe também se a pessoa leva BL e por quanto tempo.",
+        "A advertência é postada neste canal.",
+    ]),
+    "exoneracao": ("📌 Como exonerar (RH / Alto Comando)", [
+        "**1.** Digite `/exoneracao`, marque a **pessoa** e escreva o **motivo**.",
+        "**2.** Em `tem_bl`, escolha **Sim** se a pessoa leva BL da Polícia e informe a **duração** "
+        "(ex.: `7 D` para dias ou `2 M` para meses). Sem BL, ela só é expulsa.",
+        "**3.** Confira o resumo e clique em **Confirmar**.",
+        "O bot tira a pessoa da planilha, registra a exoneração e posta neste canal. Com BL, o ban sai sozinho no fim do prazo.",
+    ]),
+    "rebaixamento": ("📌 Como rebaixar", [
+        "**1.** Digite `/rebaixar`, marque a **pessoa** e escreva o **motivo**.",
+        "**RH e Alto Comando:** vale na hora; o bot desce uma patente, troca o cargo e posta neste canal.",
+        "**Comando das unidades:** vira um pedido que o RH / Alto Comando aprova ou recusa.",
+    ]),
+    "aprovacoes": ("📌 Como avaliar os pedidos (RH / Alto Comando)", [
+        "Registros, ausências, promoções, rebaixamentos e P3 chegam aqui com botões.",
+        "**Aprovar / Validar:** o bot faz tudo sozinho (planilha, cargos, apelido) e avisa a pessoa no privado.",
+        "**Recusar:** pede o motivo, que aparece no pedido e vai para a pessoa no privado.",
+        "Confira nome e ID com a pessoa antes de aprovar um registro.",
+    ]),
+    "curso": ("📌 Como funcionam os cursos", [
+        "**Instrutor:** digite `/curso`, escolha os cursos que aplicou e clique em **Abrir painel do curso**.",
+        "**Participantes:** cliquem em **🙋 Participei** no painel.",
+        "**Instrutor:** no fim, clique em **Finalizar curso**: os cursos são marcados na planilha de todos da lista.",
+    ]),
+}
+
+
+async def postar_texto(i: discord.Interaction, chave):
+    if not await bot.pode_aprovar(i.user, "todas"):
+        return await i.response.send_message("Só o RH e o Alto Comando postam esses avisos.", ephemeral=True)
+    titulo, linhas = TEXTOS_CANAL[chave]
+    await i.response.defer(ephemeral=True)
+    await apagar_paineis_antigos(i.channel, titulo)
+    await i.channel.send(embed=discord.Embed(title=titulo, color=COR, description="\n".join(linhas)))
+    await i.followup.send("✅ Aviso postado neste canal (o anterior, se tinha, foi apagado).", ephemeral=True)
+
+
+@bot.tree.command(name="texto-apreensao", description="Posta no canal como registrar uma apreensão (RH / Alto Comando)")
+async def texto_apreensao(i: discord.Interaction):
+    await postar_texto(i, "apreensao")
+
+
+@bot.tree.command(name="texto-ausencia", description="Posta no canal como pedir ausência (RH / Alto Comando)")
+async def texto_ausencia(i: discord.Interaction):
+    await postar_texto(i, "ausencia")
+
+
+@bot.tree.command(name="texto-promocao", description="Posta no canal como pedir promoção (RH / Alto Comando)")
+async def texto_promocao(i: discord.Interaction):
+    await postar_texto(i, "promocao")
+
+
+@bot.tree.command(name="texto-registro", description="Posta no canal como se registrar (RH / Alto Comando)")
+async def texto_registro(i: discord.Interaction):
+    await postar_texto(i, "registro")
+
+
+@bot.tree.command(name="texto-advertencia", description="Posta no canal como aplicar advertência (RH / Alto Comando)")
+async def texto_advertencia(i: discord.Interaction):
+    await postar_texto(i, "advertencia")
+
+
+@bot.tree.command(name="texto-exoneracao", description="Posta no canal como exonerar (RH / Alto Comando)")
+async def texto_exoneracao(i: discord.Interaction):
+    await postar_texto(i, "exoneracao")
+
+
+@bot.tree.command(name="texto-rebaixamento", description="Posta no canal como rebaixar (RH / Alto Comando)")
+async def texto_rebaixamento(i: discord.Interaction):
+    await postar_texto(i, "rebaixamento")
+
+
+@bot.tree.command(name="texto-aprovacoes", description="Posta no canal como avaliar os pedidos (RH / Alto Comando)")
+async def texto_aprovacoes(i: discord.Interaction):
+    await postar_texto(i, "aprovacoes")
+
+
+@bot.tree.command(name="texto-curso", description="Posta no canal como funcionam os cursos (RH / Alto Comando)")
+async def texto_curso(i: discord.Interaction):
+    await postar_texto(i, "curso")
 
 
 
