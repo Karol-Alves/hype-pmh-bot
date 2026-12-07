@@ -17,7 +17,7 @@ Digite `/ajuda` no Discord para ver tudo explicado. Resumo:
 | `/minha_ficha` | todos | patente, unidade, status, cursos, apreensões e o que falta para a próxima patente |
 | `/apreensao foto [oficial2..4]` | todos | anexa o print; abre um formulário (infrator, RG, crimes, pena e multa, atenuantes); posta o boletim no #registro-apreensão marcando os oficiais |
 | `/ausencia dias motivo` | todos | pedido de 1 a 60 dias; o RH valida e a planilha fica `AUSÊNCIA`; volta a `ATIVO` sozinha |
-| botão **Solicitar promoção** (painel) | Aluno, Soldado e Cabo | o próprio policial pede o up: formulário (apreensões, tempo, mentorias, observações); confere os cursos básicos; vai para aprovação; resposta no privado |
+| botão **Solicitar promoção** (painel) | Aluno, Soldado e Cabo | o bot confere sozinho: apreensões em que a pessoa foi marcada no #registro-apreensão, dias desde que entrou no servidor e cursos básicos. Não bateu: recusa na hora e diz o que falta. Bateu: vai para aprovação (mentorias e funções o RH confirma) |
 | `/painel_promocao` | RH / Alto Comando | posta o botão de pedir promoção (apaga o painel antigo) |
 | `/promocao pessoa autorizado_por motivo` | comandantes, RH, Alto Comando | sobe um degrau, exige os 4 cursos básicos, vai para aprovação |
 | `/advertencia pessoa nivel motivo` | RH / Alto Comando | Verbal registra; P1/P2 marcam a caixa; P3 abre pedido de exoneração |

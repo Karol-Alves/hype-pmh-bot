@@ -546,40 +546,66 @@ class TestApreensao(Base):
 
 
 class TestPainelPromocao(Base):
-    resp = {"apreensoes": "17", "tempo": "2 semanas", "mentorias": "", "obs": ""}
+    def canal_apreensoes(self, qtd, uid=901):
+        msgs = [NS(mentions=[NS(id=uid)]) for _ in range(qtd)] + [NS(mentions=[NS(id=1)])]
 
-    async def test_policial_pede_e_cai_na_aprovacao(self):
+        async def hist(limit=None):
+            for m in msgs:
+                yield m
+        ch = canal(); ch.name = "registro-apreensão"; ch.history = hist
+        self.g.text_channels = [ch]
+
+    def policial(self, dias):
         self.comum.nick = "5 | Edu Eps"
-        i = inter(self.comum, self.g)
-        await main.enviar_solicitacao_promocao(i, self.resp)
+        self.comum.joined_at = main.datetime.now(main.timezone.utc) - main.timedelta(days=dias)
+        return inter(self.comum, self.g)
+
+    async def test_cumpre_tudo_e_vai_para_aprovacao(self):
+        self.plan.linha_info["patente"] = "Aluno"
+        self.canal_apreensoes(16)
+        i = self.policial(10)
+        await main.SolicitarPromocaoView().solicitar(i, None)
         emb = self.c_aprov.send.call_args.kwargs["embed"]
         c = {f.name: f.value for f in emb.fields}
-        self.assertEqual((c["De"], c["Para"], c["Apreensões (informadas)"]), ("Soldado", "Cabo", "17"))
-        self.assertIsInstance(self.c_aprov.send.call_args.kwargs["view"], main.PromocaoView)
-        self.assertEqual(emb.footer.text, "promo:901|sol:901")
+        self.assertEqual((c["De"], c["Para"]), ("Aluno", "Soldado"))
+        self.assertIn("✅ Apreensões: 16 de 15", emb.description)
+        self.assertIn("cumpre os requisitos", i.followup.send.call_args.args[0])
 
-    async def test_sem_cursos_basicos_nao_envia(self):
-        self.comum.nick = "5 | Edu Eps"
-        self.plan.linha_info["cursos"] = [True, False, True, False, True, True]
-        i = inter(self.comum, self.g)
-        await main.enviar_solicitacao_promocao(i, self.resp)
-        self.assertIn("A.C, P.N", i.followup.send.call_args.args[0])
+    async def test_nao_cumpre_ja_recusa(self):
+        self.plan.linha_info["patente"] = "Aluno"
+        self.canal_apreensoes(4)
+        i = self.policial(3)
+        await main.SolicitarPromocaoView().solicitar(i, None)
+        txt = i.followup.send.call_args.args[0]
+        self.assertIn("Pedido recusado", txt)
+        self.assertIn("faltam 11", txt)
+        self.assertIn("faltam 4", txt)
         self.assertEqual(self.c_aprov.send.await_count, 0)
 
+    async def test_sem_cursos_basicos_recusa(self):
+        self.plan.linha_info.update(patente="Aluno", cursos=[True, False, True, False, True, True])
+        self.canal_apreensoes(20)
+        i = self.policial(30)
+        await main.SolicitarPromocaoView().solicitar(i, None)
+        self.assertIn("faltam A.C, P.N", i.followup.send.call_args.args[0])
+        self.assertEqual(self.c_aprov.send.await_count, 0)
+
+    async def test_soldado_pede_e_rh_confere_mentorias(self):
+        self.canal_apreensoes(31)
+        i = self.policial(15)
+        await main.SolicitarPromocaoView().solicitar(i, None)
+        self.assertIn("5 mentorias", self.c_aprov.send.call_args.kwargs["embed"].description)
+
     async def test_sargento_nao_pede(self):
-        self.comum.nick = "5 | Edu Eps"
         self.plan.linha_info["patente"] = "3º Sargento"
-        i = inter(self.comum, self.g)
-        await main.enviar_solicitacao_promocao(i, self.resp)
+        i = self.policial(60)
+        await main.SolicitarPromocaoView().solicitar(i, None)
         self.assertIn("indicação do Comando", i.followup.send.call_args.args[0])
 
     async def test_botao_sem_registro(self):
         i = inter(membro(77, "Sem Id"), self.g)
         await main.SolicitarPromocaoView().solicitar(i, None)
         self.assertIn("registro", i.response.send_message.call_args.args[0])
-        i = inter(membro(5, "5 | Edu Eps"), self.g)
-        await main.SolicitarPromocaoView().solicitar(i, None)
-        self.assertIsInstance(i.response.send_modal.call_args.args[0], main.SolicitarPromocaoModal)
 
 
 class TestAjudaEFicha(Base):

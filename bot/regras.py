@@ -250,3 +250,30 @@ REQUISITO_SARGENTO = ("**Sargento ou superior:** indicação direta do Comando, 
 
 def requisito_proxima(patente):
     return REQUISITOS.get(patente, REQUISITO_SARGENTO)
+
+
+# criterios conferidos pelo bot no pedido de promocao: (apreensoes, dias de PM, mentorias, observacao p/ o RH)
+CRITERIOS = {
+    "Aluno": (15, 7, 0, None),
+    "Soldado": (30, 14, 5, None),
+    "Cabo": (0, 28, 0, "Confirmar se cumpre as funções (limpeza do baú, organização das barcas e liderança dos praças)."),
+}
+
+
+def conferir_criterios(patente, apreensoes, dias):
+    """(ok, linhas). Linhas: uma por criterio, com ✅ ou ❌ e o que falta."""
+    if patente not in CRITERIOS:
+        return False, ["❌ Acima de Cabo a promoção é por indicação do Comando."]
+    min_ap, min_dias, _, _ = CRITERIOS[patente]
+    linhas, ok = [], True
+    if min_ap:
+        bate = apreensoes >= min_ap
+        ok &= bate
+        linhas.append(f"{'✅' if bate else '❌'} Apreensões: {apreensoes} de {min_ap}"
+                      + ("" if bate else f" (faltam {min_ap - apreensoes})"))
+    bate = dias >= min_dias
+    ok &= bate
+    semanas = min_dias // 7
+    linhas.append(f"{'✅' if bate else '❌'} Tempo de PM: {dias} dia(s) de {min_dias} ({semanas} semana"
+                  f"{'s' if semanas > 1 else ''})" + ("" if bate else f" (faltam {min_dias - dias})"))
+    return ok, linhas
