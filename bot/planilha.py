@@ -97,6 +97,9 @@ class Planilha:
     def cursos_basicos_ok(self, linha):
         return all(self.ler_linha(linha)["cursos"][:regras.CURSOS_BASICOS])
 
+    def nomes_por_id(self):
+        return {str(r[0]).strip(): str(r[2]).strip() for r in self._linhas() if str(r[0]).strip()}
+
     def ids_da_planilha(self):
         return [str(r[0]).strip() for r in self._linhas() if str(r[2]).strip() and str(r[0]).strip()]
 
@@ -495,3 +498,9 @@ class Planilha:
     def log_curso(self, cursos, instrutor, participantes):
         self._aba("Bot_Cursos", ["Data", "Curso(s)", "Instrutor", "Participantes (ID)"]).append_row(
             [datetime.now(BR).strftime("%d/%m/%Y %H:%M"), ", ".join(cursos), instrutor, ", ".join(participantes)])
+
+    def log_rebaixamento(self, id_, nome, unidade, de, para, motivo, solicitante, aprovador):
+        self._aba("Bot_Rebaixamentos", ["Data", "ID", "Nome", "Unidade", "De", "Para", "Motivo", "Solicitado por",
+                                        "Aprovado por"]).append_row(
+            [datetime.now(BR).strftime("%d/%m/%Y %H:%M"), str(id_), nome, unidade, de, para, motivo,
+             solicitante, aprovador], value_input_option="USER_ENTERED")
