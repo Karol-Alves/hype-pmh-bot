@@ -38,6 +38,7 @@ class FakePlan:
 
     def buscar_por_id(self, id_): return self.ids.get(str(id_))
     def inserir(self, *a): self._r("inserir", *a); return 99
+    def marcar_police_pass(self, l): self._r("police_pass", l)
     def remover(self, l): self._r("remover", l)
     def registrar_exoneracao(self, *a):
         if self.falhar_exoneracao: raise RuntimeError("planilha fora")
@@ -176,16 +177,22 @@ class TestRegistro(Base):
         self.assertIn("Escolha", i.response.send_message.call_args.args[0])
         v.patente, v.unidade = "Soldado", "GAT"
         i2 = inter(self.comum)
+        await v.enviar(i2, None)                                    # falta dizer se é Police Pass
+        self.assertIn("Police Pass", i2.response.send_message.call_args.args[0])
+        self.c_aprov.send.assert_not_called()
+        v.police_pass = "Sim"
+        i2 = inter(self.comum)
         await v.enviar(i2, None)
         emb = self.c_aprov.send.call_args.kwargs["embed"]
         campos = {f.name: f.value for f in emb.fields}
-        self.assertEqual((campos["Nome"], campos["ID"], campos["Patente"], campos["Unidade"]),
-                         ("Lucas Alves", "40", "Soldado", "GAT"))
+        self.assertEqual((campos["Nome"], campos["ID"], campos["Patente"], campos["Unidade"], campos["Police Pass"]),
+                         ("Lucas Alves", "40", "Soldado", "GAT", "Sim"))
         self.assertEqual(emb.footer.text, "uid:901")
 
-    def pedido(self, id_="40", unidade="RPM"):
+    def pedido(self, id_="40", unidade="RPM", police_pass="Não"):
         emb = main.discord.Embed(title="Pedido de registro")
-        for k, v in (("Nome", "Lucas Alves"), ("ID", id_), ("Patente", "Cabo"), ("Unidade", unidade), ("Usuário", "<@901>")):
+        for k, v in (("Nome", "Lucas Alves"), ("ID", id_), ("Patente", "Cabo"), ("Unidade", unidade),
+                     ("Police Pass", police_pass), ("Usuário", "<@901>")):
             emb.add_field(k, v)
         emb.set_footer(f"uid:901")
         msg = NS(id=555, embeds=[emb], edit=AsyncMock())
@@ -224,6 +231,21 @@ class TestRegistro(Base):
         self.assertIsInstance(c_reg.send.call_args.kwargs["view"], main.RegistroView)   # ...e volta embaixo
         c = {f.name: f.value for f in pub.fields}
         self.assertEqual((c["Policial"], c["ID"], c["Patente"]), ("<@901>", "40", "Cabo"))
+
+    async def test_police_pass_da_cargo_e_pinta_id(self):
+        self.g.roles.append(role("👮 | Police Pass"))
+        alvo = membro(901); self.g.members[901] = alvo
+        i = inter(self.admin, self.g); i.message = self.pedido(police_pass="Sim")
+        await main.AprovacaoView().aprovar(i, None)
+        self.assertIn("👮 | Police Pass", [r.name for r in alvo.add_roles.call_args.args])
+        self.assertIn(("police_pass", 99), self.plan.chamadas)
+        # quem não é Police Pass não ganha cargo nem cor
+        self.plan.chamadas.clear(); self.plan.ids.pop("40", None)
+        alvo = membro(901); self.g.members[901] = alvo
+        i = inter(self.admin, self.g); i.message = self.pedido(police_pass="Não")
+        await main.AprovacaoView().aprovar(i, None)
+        self.assertNotIn("👮 | Police Pass", [r.name for r in alvo.add_roles.call_args.args])
+        self.assertFalse(any(c[0] == "police_pass" for c in self.plan.chamadas))
 
     async def test_aprovar_id_duplicado_nao_insere(self):
         self.g.members[901] = membro(901)

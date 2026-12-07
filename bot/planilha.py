@@ -18,6 +18,7 @@ C_STATUS, C_DATA = 30, 32                                 # AD, AF
 LARGURA = C_DATA - C_ID + 1                               # C..AF
 STATUS_ATIVO, STATUS_AUSENCIA = "ATIVO", "AUSÊNCIA"       # textos exatos do menu de status
 BR = timezone(timedelta(hours=-3))
+COR_POLICE_PASS = {"red": 147 / 255, "green": 196 / 255, "blue": 125 / 255}   # verde claro do ID (#93c47d)
 
 CAB_CONFIG = ["Função (registro/exoneracao/advertencia/promocao/ausencia/todas)", "ID do Discord",
               "Cadastrado por", "Data"]
@@ -205,6 +206,14 @@ class Planilha:
         except Exception:  # noqa  (ordenar e conforto; a linha ja esta no bloco certo)
             pass
         return self.buscar_por_id(id_) or nova
+
+    def marcar_police_pass(self, linha):
+        """Pinta o ID de verde claro (#93c47d) e põe a nota "Police Pass" na célula, como o RH faz à mão."""
+        self.sh.batch_update({"requests": [{"repeatCell": {
+            "range": {"sheetId": self.ws.id, "startRowIndex": linha - 1, "endRowIndex": linha,
+                      "startColumnIndex": C_ID - 1, "endColumnIndex": C_ID},
+            "cell": {"note": "Police Pass", "userEnteredFormat": {"backgroundColor": COR_POLICE_PASS}},
+            "fields": "note,userEnteredFormat.backgroundColor"}}]})
 
     def promover(self, linha, nova_patente):
         """Troca a patente. Se a nova patente pertence a outro bloco (ex.: Cabo -> 3o Sargento),

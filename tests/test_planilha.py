@@ -50,6 +50,16 @@ class TestCaixasTexto(unittest.TestCase):
         self.assertIsInstance(ws.g[(nova, C_DATA)], int)          # data de verdade (serial), nao texto
         self.assertGreater(ws.g[(nova, C_DATA)], 46000)
 
+    def test_police_pass_pinta_id_de_verde_com_nota(self):
+        p, ws, sh = montar()
+        p.marcar_police_pass(13)
+        rq = sh.pedidos[-1]["requests"][0]["repeatCell"]
+        self.assertEqual(rq["range"]["startRowIndex"], 12)
+        self.assertEqual((rq["range"]["startColumnIndex"], rq["range"]["endColumnIndex"]), (C_ID - 1, C_ID))
+        self.assertEqual(rq["cell"]["note"], "Police Pass")
+        cor = rq["cell"]["userEnteredFormat"]["backgroundColor"]
+        self.assertEqual(round(cor["red"] * 255), 147)
+
     def test_marcar_punicao_usa_verdadeiro(self):
         p, ws, sh = montar()
         sh.validacoes = {"Q": ("BOOLEAN", ["VERDADEIRO", "FALSO"])}

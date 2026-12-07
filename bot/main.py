@@ -356,7 +356,8 @@ class RegistroModal(discord.ui.Modal, title="Registro na Polícia Militar Hype")
             f"Quase lá, **{nome}** (ID {id_})!\n"
             "**1.** Escolha a sua **patente** (quem está entrando agora é **Aluno**).\n"
             "**2.** Escolha a sua **unidade**.\n"
-            "**3.** Clique em **Enviar pedido**.",
+            "**3.** Diga se você é **Police Pass**.\n"
+            "**4.** Clique em **Enviar pedido**.",
             view=view, ephemeral=True)
 
 
@@ -364,17 +365,22 @@ class EscolhaView(BaseView):
     def __init__(self, user_id, nome, id_):
         super().__init__(timeout=600)
         self.user_id, self.nome, self.id_ = user_id, nome, id_
-        self.patente = self.unidade = None
+        self.patente = self.unidade = self.police_pass = None
         sp = discord.ui.Select(placeholder="1. Patente", options=[
             discord.SelectOption(label="Aluno", description="Quem está entrando agora na PM"),
             discord.SelectOption(label="Soldado", description="Só se você já é Soldado"),
             discord.SelectOption(label="Cabo", description="Só se você já é Cabo")])
         su = discord.ui.Select(placeholder="2. Unidade", options=[
             discord.SelectOption(label=u) for u in regras.UNIDADES_REGISTRO])
+        spp = discord.ui.Select(placeholder="3. Você é Police Pass?", row=2, options=[
+            discord.SelectOption(label="Sim", description="Tenho o Police Pass"),
+            discord.SelectOption(label="Não")])
         sp.callback = self._p
         su.callback = self._u
+        spp.callback = self._pp
         self.add_item(sp)
         self.add_item(su)
+        self.add_item(spp)
 
     async def _p(self, i: discord.Interaction):
         self.patente = i.data["values"][0]
@@ -384,11 +390,15 @@ class EscolhaView(BaseView):
         self.unidade = i.data["values"][0]
         await i.response.defer()
 
-    @discord.ui.button(label="Enviar pedido", emoji="✅", style=discord.ButtonStyle.success, row=2)
+    async def _pp(self, i: discord.Interaction):
+        self.police_pass = i.data["values"][0]
+        await i.response.defer()
+
+    @discord.ui.button(label="Enviar pedido", emoji="✅", style=discord.ButtonStyle.success, row=3)
     async def enviar(self, i: discord.Interaction, _):
-        if not self.patente or not self.unidade:
-            return await i.response.send_message("Escolha a **patente** e a **unidade** nos menus primeiro.",
-                                                 ephemeral=True)
+        if not self.patente or not self.unidade or not self.police_pass:
+            return await i.response.send_message("Escolha a **patente**, a **unidade** e se é **Police Pass** "
+                                                 "nos menus primeiro.", ephemeral=True)
         ch = canal_de("aprovacao", i.guild)
         if ch is None:
             return await i.response.send_message("❌ Não achei o canal de aprovações. Avise o RH.", ephemeral=True)
@@ -400,6 +410,7 @@ class EscolhaView(BaseView):
         emb.add_field(name="ID", value=self.id_)
         emb.add_field(name="Patente", value=self.patente)
         emb.add_field(name="Unidade", value=self.unidade)
+        emb.add_field(name="Police Pass", value=self.police_pass)
         emb.add_field(name="Usuário", value=f"<@{self.user_id}>")
         emb.set_footer(text=f"uid:{self.user_id}")
         await ch.send(embed=emb, view=AprovacaoView(), allowed_mentions=SEM_MENCAO)
@@ -437,7 +448,14 @@ class AprovacaoView(BaseView):
                                              ephemeral=True)
             linha = await asyncio.to_thread(plan.inserir, id_, nome, patente,
                                             regras.UNIDADE_PLANILHA.get(unidade, unidade))
-            avisos = await _aplicar_cargos(i.guild, uid, id_, nome, patente, unidade)
+            pp = c.get("Police Pass") == "Sim"
+            avisos = await _aplicar_cargos(i.guild, uid, id_, nome, patente, unidade, pp)
+            if pp:
+                try:
+                    await asyncio.to_thread(plan.marcar_police_pass, linha)
+                except Exception:  # noqa
+                    log.exception("police pass na planilha")
+                    avisos.append("Não consegui pintar o ID de verde (Police Pass) na planilha; faça à mão.")
             emb = i.message.embeds[0]
             emb.color = discord.Color.green()
             emb.add_field(name="Resultado", value=f"✅ Aprovado por {i.user.mention} (linha {linha} da planilha)",
@@ -494,11 +512,13 @@ async def publicar_registro(i: discord.Interaction, uid, nome, id_, patente, uni
         log.exception("nao consegui publicar o registro")
 
 
-async def _aplicar_cargos(guild: discord.Guild, uid: int, id_, nome, patente, unidade):
+async def _aplicar_cargos(guild: discord.Guild, uid: int, id_, nome, patente, unidade, police_pass=False):
     avisos = []
     membro = guild.get_member(uid) or await guild.fetch_member(uid)
     u = regras.SUBDIVISAO_DE.get(unidade, unidade)
     alvos = [[config.POLICIA_ROLE_NAME], [patente], regras.CARGOS_UNIDADE.get(u, [u])]
+    if police_pass:
+        alvos.append(["Police Pass"])
     cargos = []
     for nomes in alvos:
         r = next((c for c in (achar_cargo(guild, n) for n in nomes) if c), None)
@@ -1921,7 +1941,7 @@ TEXTOS_CANAL = {
     "registro": ("📌 Como se registrar", [
         "**1.** Clique em **Registrar-se** no painel deste canal.",
         "**2.** Preencha seu **nome e sobrenome** igual ao da cidade (ex.: Lucas Alves) e seu **ID** (só números).",
-        "**3.** Escolha a patente (quem está entrando agora é **Aluno**) e a sua unidade, e clique em **Enviar pedido**.",
+        "**3.** Escolha a patente (quem está entrando agora é **Aluno**), a unidade e se é **Police Pass**, e clique em **Enviar pedido**.",
         "Quando for aprovado, você recebe os cargos e o apelido `ID | Nome` automaticamente.",
     ]),
     "advertencia": ("📌 Como aplicar advertência (RH / Alto Comando)", [
@@ -2019,7 +2039,7 @@ async def texto_curso(i: discord.Interaction):
 # /configurar_teste: monta o servidor de teste (cargos e canais que faltam). Nunca roda no servidor da PM.
 # =====================================================================
 CARGOS_TESTE = ["Alto Comando", "RH", "GIP", "Punição 1", "Punição 2", "Comando - RPM", "3º Sargento", "Cabo", "Soldado", "Aluno",
-                "RPM", "TOR", "GRR", "GAT", "PENAL", config.POLICIA_ROLE_NAME]
+                "RPM", "TOR", "GRR", "GAT", "PENAL", "Police Pass", config.POLICIA_ROLE_NAME]
 CANAIS_TESTE = ["registro", "solicitar-promocao", "aprovacoes-bot", "exoneracoes", "advertencias", "promocoes",
                 "rebaixamento",
                 "registro-apreensao", "logs-ausencia", "registrar-ausencia"]
