@@ -827,7 +827,7 @@ class TestTextos(Base):
         await main.texto_apreensao(i)
         emb = i.channel.send.call_args.kwargs["embed"]
         self.assertIn("/apreensao", emb.description)
-        self.assertIn("marcado (@)", emb.description)
+        self.assertIn("quem for marcado", emb.description)
 
 
 class TestAjudaEFicha(Base):

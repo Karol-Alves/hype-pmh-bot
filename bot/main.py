@@ -1845,16 +1845,10 @@ async def curso(i: discord.Interaction):
 # =====================================================================
 TEXTOS_CANAL = {
     "apreensao": ("📌 Como registrar uma apreensão", [
-        "**1.** Digite `/apreensao` aqui no chat.",
-        "**2.** No campo `foto`, anexe o **print da apreensão** (obrigatório).",
-        "**3.** Em `oficial2`, `oficial3` e `oficial4`, marque quem participou com você.",
-        "**4.** Escolha os **artigos** nos menus (aparece o código penal inteiro, com pena e multa), marque "
-        "se o infrator tem **advogado** e clique em **Continuar**.",
-        "**5.** Preencha infrator, ID e descrição. Se tiver **redução**, informe a porcentagem e o motivo "
-        "(⚠️ redução só com advogado).",
-        "A pena e a multa são somadas sozinhas, já com a redução.",
-        "O bot posta o boletim neste canal marcando todos os oficiais.",
-        "⚠️ Só conta para o ranking e para a promoção quem estiver **marcado (@)** no registro.",
+        "**1.** `/apreensao` + anexe o print e marque quem participou.",
+        "**2.** Escolha os artigos, marque o advogado e clique em **Continuar**.",
+        "**3.** Preencha o boletim. Pena e multa saem calculadas.",
+        "⚠️ Redução só com advogado. Só conta no ranking quem for marcado.",
     ]),
     "ausencia": ("📌 Como pedir ausência", [
         "**1.** Clique no botão **🗓️ Pedir ausência** aqui embaixo.",
