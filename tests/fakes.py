@@ -26,7 +26,9 @@ def instalar_discord():
     class Interaction: pass
     class Attachment: pass
     class SelectOption:
-        def __init__(self, label, description=None): self.label, self.description = label, description
+        def __init__(self, label, description=None, value=None, default=False):
+            self.label, self.description, self.default = label, description, default
+            self.value = label if value is None else value
     class ButtonStyle:
         primary = success = danger = secondary = 1
     class Color:

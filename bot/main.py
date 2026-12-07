@@ -16,7 +16,7 @@ import discord
 from discord import app_commands
 from discord.ext import tasks
 
-from . import config, regras
+from . import codigo_penal, config, regras
 from .planilha import BR, STATUS_ATIVO, STATUS_AUSENCIA, Planilha
 
 logging.basicConfig(level=logging.INFO)
@@ -1270,27 +1270,70 @@ class RebaixamentoView(BaseView):
 # /apreensao: anexa o print no comando e preenche o boletim num formulário
 # =====================================================================
 class ApreensaoModal(discord.ui.Modal, title="Boletim de apreensão"):
-    infrator = discord.ui.TextInput(label="Nome do infrator", placeholder="Ex.: Vinicius Matia", max_length=60)
-    rg = discord.ui.TextInput(label="RG do infrator", placeholder="Ex.: 6700", max_length=12)
-    crimes = discord.ui.TextInput(label="Crimes cometidos (artigos)", placeholder="Ex.: 6, 42 e 47",
-                                  max_length=200)
-    pena_multa = discord.ui.TextInput(label="Pena e multa", placeholder="Ex.: 36 meses / R$ 41.500",
-                                      max_length=80)
-    atenuantes = discord.ui.TextInput(label="Atenuantes (se tiver)", placeholder="Ex.: réu primário, confessou",
-                                      required=False, max_length=150)
+    infrator = discord.ui.TextInput(label="Infrator (nome)", placeholder="Ex.: Vinicius Matia", max_length=60)
+    id_infrator = discord.ui.TextInput(label="ID do infrator", placeholder="Ex.: 6700", max_length=12)
+    descricao = discord.ui.TextInput(label="Descrição", style=discord.TextStyle.paragraph, max_length=500,
+                                     placeholder="O que aconteceu na abordagem / apreensão")
 
-    def __init__(self, foto, extras):
+    def __init__(self, foto, extras, artigos):
         super().__init__()
-        self.foto, self.extras = foto, extras
+        self.foto, self.extras, self.artigos = foto, extras, artigos
 
     async def on_submit(self, i: discord.Interaction):
         await registrar_boletim(i, self.foto, self.extras, {
-            "infrator": self.infrator.value.strip(), "rg": self.rg.value.strip(),
-            "crimes": self.crimes.value.strip(), "pena_multa": self.pena_multa.value.strip(),
-            "atenuantes": (self.atenuantes.value or "").strip() or "Nenhum"})
+            "infrator": self.infrator.value.strip(), "id": self.id_infrator.value.strip(),
+            "artigos": self.artigos, "descricao": self.descricao.value.strip()})
 
 
-@bot.tree.command(name="apreensao", description="Registra uma apreensão: anexe o print e depois preencha o boletim")
+def resumo_artigos(nums) -> str:
+    if not nums:
+        return "Nenhum artigo escolhido ainda."
+    pena, multa = codigo_penal.calcular(nums)
+    linhas = [f"• {codigo_penal.rotulo(n)} ({codigo_penal.detalhe(n)})" for n in nums]
+    return "\n".join(linhas) + f"\n**Pena:** {pena} minutos · **Multa:** {codigo_penal.dinheiro(multa)}"
+
+
+class ArtigosView(BaseView):
+    """Menus com todo o código penal (25 artigos por menu) + botão para seguir para o boletim."""
+
+    def __init__(self, user_id, foto, extras):
+        super().__init__(timeout=900)
+        self.user_id, self.foto, self.extras = user_id, foto, extras
+        self.escolha = {}
+        self.menus = []
+        for k, bloco in enumerate(codigo_penal.grupos()):
+            sel = discord.ui.Select(
+                placeholder=f"Artigos {bloco[0][0]} a {bloco[-1][0]}", min_values=0, max_values=len(bloco),
+                row=k, options=[discord.SelectOption(label=codigo_penal.rotulo(n)[:100], value=str(n),
+                                                     description=codigo_penal.detalhe(n)) for n, *_ in bloco])
+            sel.callback = self._escolher(k, sel)
+            self.menus.append(sel)
+            self.add_item(sel)
+
+    def artigos(self):
+        return sorted(n for v in self.escolha.values() for n in v)
+
+    def texto(self):
+        return ("**Escolha os artigos** nos menus abaixo (pode marcar vários em cada um). "
+                "Depois clique em **Continuar**.\n\n" + resumo_artigos(self.artigos()))
+
+    def _escolher(self, k, sel):
+        async def cb(i: discord.Interaction):
+            vals = {int(v) for v in i.data.get("values", [])}
+            self.escolha[k] = vals
+            for o in sel.options:                  # mantém marcado o que a pessoa escolheu
+                o.default = int(o.value) in vals
+            await i.response.edit_message(content=self.texto()[:1900], view=self)
+        return cb
+
+    @discord.ui.button(label="Continuar", emoji="➡️", style=discord.ButtonStyle.success, row=4)
+    async def continuar(self, i: discord.Interaction, _):
+        if not self.artigos():
+            return await i.response.send_message("Escolha pelo menos **um artigo** nos menus.", ephemeral=True)
+        await i.response.send_modal(ApreensaoModal(self.foto, self.extras, self.artigos()))
+
+
+@bot.tree.command(name="apreensao", description="Registra uma apreensão: anexe o print, escolha os artigos e preencha o boletim")
 @app_commands.describe(foto="Print da apreensão (obrigatório)", oficial2="Outro oficial que participou",
                        oficial3="Outro oficial que participou", oficial4="Outro oficial que participou")
 async def apreensao(i: discord.Interaction, foto: discord.Attachment,
@@ -1299,7 +1342,8 @@ async def apreensao(i: discord.Interaction, foto: discord.Attachment,
     if not (getattr(foto, "content_type", "") or "").startswith("image/"):
         return await i.response.send_message("❌ O anexo precisa ser uma **imagem** (o print da apreensão).",
                                              ephemeral=True)
-    await i.response.send_modal(ApreensaoModal(foto, [oficial2, oficial3, oficial4]))
+    view = ArtigosView(i.user.id, foto, [oficial2, oficial3, oficial4])
+    await i.response.send_message(view.texto(), view=view, ephemeral=True)
 
 
 async def registrar_boletim(i: discord.Interaction, foto, extras, campos):
@@ -1321,16 +1365,22 @@ async def registrar_boletim(i: discord.Interaction, foto, extras, campos):
         info = await asyncio.to_thread(plan.ler_linha, linha)
         oficiais.append((id_, info["nome"], regras.unidade_base(info["unidade"])))
         mencoes.append(f"<@{m.id}>")
-    boletim = (f"INFRATOR: {campos['infrator']}\nRG: {campos['rg']}\n"
-               f"OFICIAIS RESPONSÁVEIS: {' '.join(mencoes)}\n"
-               f"CRIMES COMETIDOS: {campos['crimes']}\nATENUANTES: {campos['atenuantes']}\n"
-               f"PENA E MULTA: {campos['pena_multa']}")
+    nums = campos["artigos"]
+    pena, multa = codigo_penal.calcular(nums)
+    lista = "\n".join(f"• {codigo_penal.rotulo(n)}" for n in nums)
+    cabeca = (f"**INFRATOR:** {campos['infrator']}\n**ID:** {campos['id']}\n"
+              f"**OFICIAIS ENVOLVIDOS:** {' '.join(mencoes)}\n")
+    fim = (f"\n**DESCRIÇÃO:** {campos['descricao']}\n\n"
+           f"**PENA:** {pena} minutos\n**MULTA:** {codigo_penal.dinheiro(multa)}")
+    if len(cabeca) + len(lista) + len(fim) > 1900:          # muitos artigos: lista só os números
+        lista = ", ".join(f"Art. {n}" for n in nums)
+    boletim = cabeca + "**ARTIGOS:**\n" + lista + fim
     prova = foto.url
     ch = canal_de("apreensoes", i.guild)
     if ch:
         msg = await ch.send(boletim[:1900], file=await foto.to_file(), allowed_mentions=SEM_MENCAO)
         prova = getattr(msg, "jump_url", prova)
-    resumo = f"{campos['infrator']} (RG {campos['rg']}) - {campos['crimes']}"
+    resumo = f"{campos['infrator']} (ID {campos['id']}) - " + ", ".join(f"Art. {n}" for n in nums)
     proto = await asyncio.to_thread(plan.registrar_apreensao, oficiais, resumo, prova,
                                     i.user.display_name, datetime.now(timezone.utc).isoformat())
     await i.followup.send(f"✅ Apreensão #{proto} registrada para {len(oficiais)} oficial(is)"
@@ -1418,8 +1468,9 @@ AJUDA = [
     ("👮 Para todos", [
         ("Registrar-se (botão no canal de registro)", "Faz seu registro. Você preenche nome e ID, escolhe patente e "
          "unidade, e o RH aprova. Depois você recebe os cargos e o apelido `ID | Nome`."),
-        ("/apreensao", "Anexe o **print** no campo `foto` e marque os outros oficiais (se tiver). Ao enviar, abre um "
-         "formulário com infrator, RG, crimes, pena e multa. O boletim é postado no canal de apreensões."),
+        ("/apreensao", "Anexe o **print** no campo `foto` e marque os outros oficiais (se tiver). Escolha os artigos "
+         "no código penal, preencha infrator, ID e descrição; pena e multa são calculadas sozinhas. "
+         "O boletim é postado no canal de apreensões."),
         ("/ausencia", "Informe quantos **dias** vai ficar fora e o motivo. O RH valida e a planilha muda para "
          "AUSÊNCIA; na volta, ela volta sozinha para ATIVO."),
         ("/minha_ficha", "Mostra sua patente, unidade, cursos, apreensões e o que falta para subir."),
@@ -1764,7 +1815,9 @@ TEXTOS_CANAL = {
         "**1.** Digite `/apreensao` aqui no chat.",
         "**2.** No campo `foto`, anexe o **print da apreensão** (obrigatório).",
         "**3.** Em `oficial2`, `oficial3` e `oficial4`, marque quem participou com você.",
-        "**4.** Envie e preencha o formulário: infrator, RG, crimes (artigos), pena e multa e atenuantes.",
+        "**4.** Escolha os **artigos** nos menus (aparece o código penal inteiro, com pena e multa) e clique "
+        "em **Continuar**.",
+        "**5.** Preencha infrator, ID e descrição. A pena e a multa são somadas sozinhas.",
         "O bot posta o boletim neste canal marcando todos os oficiais.",
         "⚠️ Só conta para o ranking e para a promoção quem estiver **marcado (@)** no registro.",
     ]),

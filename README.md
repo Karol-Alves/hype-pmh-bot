@@ -15,7 +15,7 @@ Digite `/ajuda` no Discord para ver tudo explicado. Resumo:
 | botão **Registrar-se** (painel) | qualquer pessoa | nome e ID → escolhe patente e unidade → RH aprova → linha no bloco certo + cargos + apelido `ID \| Nome` + aviso no privado |
 | `/ajuda` | todos | explica cada comando |
 | `/minha_ficha` | todos | patente, unidade, status, cursos, apreensões e o que falta para a próxima patente |
-| `/apreensao foto [oficial2..4]` | todos | anexa o print; abre um formulário (infrator, RG, crimes, pena e multa, atenuantes); posta o boletim no #registro-apreensão marcando os oficiais |
+| `/apreensao foto [oficial2..4]` | todos | anexa o print; escolhe os artigos em menus com o código penal inteiro (pena e multa de cada um, código em `bot/codigo_penal.py`); preenche infrator, ID e descrição; posta o boletim no #registro-apreensão com pena e multa somadas antes da foto |
 | botão **Pedir ausência** (aviso do `/texto-ausencia`) ou `/ausencia dias motivo` | cargo Polícia | pedido de 1 a 60 dias; o RH valida e a planilha fica `AUSÊNCIA`; volta a `ATIVO` sozinha |
 | botão **Solicitar promoção** (painel) | Aluno, Soldado e Cabo | o bot confere sozinho: apreensões em que a pessoa foi marcada no #registro-apreensão, dias desde que entrou no servidor e cursos básicos. Não bateu: recusa na hora e diz o que falta. Bateu: vai para aprovação (mentorias e funções o RH confirma) |
 | `/painel_promocao` | RH / Alto Comando | posta o botão de pedir promoção (apaga o painel antigo) |

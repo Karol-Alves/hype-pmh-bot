@@ -543,27 +543,61 @@ class TestApreensao(Base):
         self.comum.nick = "5 | Edu Eps"
         i = inter(self.comum, self.g)
         await main.apreensao(i, self.foto(), oficial2=membro(8, "99 | Fora Dela"))
-        modal = i.response.send_modal.call_args.args[0]
+        view = i.response.send_message.call_args.kwargs["view"]
+        self.assertIsInstance(view, main.ArtigosView)
         i2 = inter(self.comum, self.g)
-        campos = {"infrator": "Fulano", "rg": "123", "crimes": "art. 33", "pena_multa": "10 meses / 5000",
-                  "atenuantes": "Nenhum"}
         main.bot.canais = {}                                        # sem canal de apreensoes: prova = url
         self.g.text_channels = []
-        await main.registrar_boletim(i2, modal.foto, modal.extras, campos)
+        await main.registrar_boletim(i2, view.foto, view.extras,
+                                     {"infrator": "Fulano", "id": "123", "artigos": [33], "descricao": "x"})
         reg = [c for c in self.plan.chamadas if c[0] == "apreensao"][0]
         self.assertEqual(reg[1], [("5", "Edu Eps", "RPM")])
         self.assertEqual(reg[2], "https://cdn/x.png")
         self.assertIn("ficou sem crédito", i2.followup.send.call_args.args[0])
+
+    async def test_codigo_penal_menus_e_calculo(self):
+        cp = main.codigo_penal
+        self.assertEqual(len(cp.ARTIGOS), 76)
+        self.assertTrue(all(len(g) <= 25 for g in cp.grupos()))
+        self.assertEqual(cp.calcular([6, 42, 47]), (45, 41500))
+        self.assertEqual(cp.dinheiro(30500), "$30.500")
+        i = inter(self.comum, self.g)
+        await main.apreensao(i, self.foto())
+        view = i.response.send_message.call_args.kwargs["view"]
+        self.assertEqual(len(view.menus), 4)
+        self.assertIn("Fugir de Abordagem", view.menus[0].options[5].label)
+        self.assertEqual(view.menus[0].options[5].description, "15 minutos · $10.500")
+        # sem artigo nao continua
+        i = inter(self.comum, self.g)
+        await view.continuar(i, None)
+        self.assertIn("pelo menos", i.response.send_message.call_args.args[0])
+        # escolhe nos menus: o resumo soma pena e multa
+        i = inter(self.comum, self.g); i.data = {"values": ["6", "42"]}
+        await view.menus[0].callback(i)
+        i = inter(self.comum, self.g); i.data = {"values": ["47"]}
+        await view.menus[1].callback(i)
+        txt = i.response.edit_message.call_args.kwargs["content"]
+        self.assertIn("**Pena:** 45 minutos · **Multa:** $41.500", txt)
+        self.assertTrue(view.menus[0].options[5].default)
+        i = inter(self.comum, self.g)
+        await view.continuar(i, None)
+        modal = i.response.send_modal.call_args.args[0]
+        self.assertEqual(modal.artigos, [6, 42, 47])
 
     async def test_boletim_no_canal_com_mencoes(self):
         self.comum.nick = "5 | Edu Eps"
         ch = canal(); ch.name = "📁・registro-apreensão"; ch.send.return_value = NS(jump_url="https://msg")
         self.g.text_channels = [ch]
         i = inter(self.comum, self.g)
-        await main.registrar_boletim(i, self.foto(), [], {"infrator": "Fulano", "rg": "123", "crimes": "33",
-                                                           "pena_multa": "10 meses", "atenuantes": "Nenhum"})
+        modal = main.ApreensaoModal(self.foto(), [], [6, 42])
+        modal.infrator, modal.id_infrator, modal.descricao = NS(value="Fulano"), NS(value="123"), NS(value="fugiu")
+        await modal.on_submit(i)
         txt = ch.send.call_args.args[0]
-        self.assertIn("OFICIAIS RESPONSÁVEIS: <@901>", txt)
+        self.assertIn("**OFICIAIS ENVOLVIDOS:** <@901>", txt)
+        self.assertIn("**ID:** 123", txt)
+        self.assertIn("• Art. 6 - Fugir de Abordagem de Autoridade Policial", txt)
+        self.assertTrue(txt.endswith("**PENA:** 25 minutos\n**MULTA:** $21.000"))
+        self.assertIn("file", ch.send.call_args.kwargs)            # a foto vem depois do texto
         reg = [c for c in self.plan.chamadas if c[0] == "apreensao"][0]
         self.assertEqual(reg[2], "https://msg")
 
