@@ -932,8 +932,9 @@ class TestTextos(Base):
         i.channel.history = hist
         await main.texto_apreensao(i)
         emb = i.channel.send.call_args.kwargs["embed"]
-        self.assertIn("/apreensao", emb.description)
+        self.assertIn("Registrar apreensão", emb.description)
         self.assertIn("quem for marcado", emb.description)
+        self.assertIsInstance(i.channel.send.call_args.kwargs["view"], main.RegistrarApreensaoView)
 
 
 class TestAjudaEFicha(Base):
@@ -1016,7 +1017,7 @@ class TestPainelApreensao(Base):
         self.aviso.delete.assert_awaited()
         emb = self.ch.send.call_args.kwargs["embed"]
         self.assertIn("Como registrar uma apreensão", emb.title)
-        self.assertIn("/apreensao", emb.description)
+        self.assertIsInstance(self.ch.send.call_args.kwargs["view"], main.RegistrarApreensaoView)
 
     async def test_mensagem_do_bot_ou_outro_canal_nao_reposta(self):
         outro = canal(); outro.id = 5
@@ -1024,3 +1025,41 @@ class TestPainelApreensao(Base):
             await main.bot.on_message(NS(author=NS(bot=True), guild=self.g, channel=self.ch))
             await main.bot.on_message(NS(author=NS(bot=False), guild=self.g, channel=outro))
         self.assertEqual(self.ch.send.await_count, 0)
+
+
+class TestApreensaoPorBotao(Base):
+    async def test_botao_abre_o_print(self):
+        i = inter(self.comum, self.g)
+        await main.RegistrarApreensaoView().abrir(i, None)
+        self.assertIsInstance(i.response.send_modal.call_args.args[0], main.PrintApreensaoModal)
+
+    async def test_sem_cargo_policia_nao_abre(self):
+        i = inter(membro(950, "9 | Fora Daqui", []), self.g)
+        await main.RegistrarApreensaoView().abrir(i, None)
+        self.assertIn("permissão", i.response.send_message.call_args.args[0])
+
+    async def test_print_que_nao_e_imagem_recusa(self):
+        m = main.PrintApreensaoModal()
+        m.foto.component.values = [NS(content_type="application/pdf")]
+        i = inter(self.comum, self.g)
+        await m.on_submit(i)
+        self.assertIn("imagem", i.response.send_message.call_args.args[0])
+
+    async def test_print_marcar_oficiais_e_ir_para_artigos(self):
+        m = main.PrintApreensaoModal()
+        foto = NS(content_type="image/png")
+        m.foto.component.values = [foto]
+        i = inter(self.comum, self.g)
+        await m.on_submit(i)
+        v = i.response.send_message.call_args.kwargs["view"]
+        self.assertIsInstance(v, main.OficiaisApreensaoView)
+        sel = v.itens[0]
+        sel.values = [self.admin]
+        i2 = inter(self.comum, self.g)
+        await sel.callback(i2)
+        i3 = inter(self.comum, self.g)
+        await v.seguir(i3, None)
+        art = i3.response.edit_message.call_args.kwargs["view"]
+        self.assertIsInstance(art, main.ArtigosView)
+        self.assertIs(art.foto, foto)
+        self.assertEqual(art.extras, [self.admin])

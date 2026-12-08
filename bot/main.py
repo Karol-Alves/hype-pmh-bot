@@ -51,7 +51,7 @@ class HypeBot(discord.Client):
                 Planilha, config.SHEET_ID, cred, config.ABA_TESTE, config.PREFIXO_TESTE, "Policia")
         except Exception:  # noqa  (sem modo de teste o bot continua funcionando no servidor principal)
             log.exception("nao consegui preparar a aba de teste")
-        for v in (RegistroView(), AprovacaoView(), AtualizacaoView(), ExoneracaoP3View(), AusenciaView(), PedirAusenciaView(), PromocaoView(),
+        for v in (RegistroView(), AprovacaoView(), AtualizacaoView(), ExoneracaoP3View(), AusenciaView(), PedirAusenciaView(), RegistrarApreensaoView(), PromocaoView(),
                   SolicitarPromocaoView(), CursoView(), RebaixamentoView()):
             self.add_view(v)
         if config.email_robo():
@@ -1615,6 +1615,62 @@ class ArtigosView(BaseView):
         await i.response.send_modal(ApreensaoModal(self.foto, self.extras, self.artigos(), self.advogado))
 
 
+class PrintApreensaoModal(discord.ui.Modal, title="Registrar apreensão"):
+    """1º passo pelo botão do painel: anexar o print (o canal fica fechado, então não dá para digitar /apreensao)."""
+    foto = discord.ui.Label(text="Print da apreensão", description="Anexe o print da apreensão (obrigatório).",
+                            component=discord.ui.FileUpload(required=True, max_values=1))
+
+    async def on_submit(self, i: discord.Interaction):
+        arquivos = list(getattr(self.foto.component, "values", None) or [])
+        foto = arquivos[0] if arquivos else None
+        if foto is None or not (getattr(foto, "content_type", "") or "").startswith("image/"):
+            return await i.response.send_message("❌ O anexo precisa ser uma **imagem** (o print da apreensão). "
+                                                 "Clique em **Registrar apreensão** de novo.", ephemeral=True)
+        view = OficiaisApreensaoView(i.user.id, foto)
+        await i.response.send_message(view.texto(), view=view, ephemeral=True)
+
+
+class OficiaisApreensaoView(BaseView):
+    """2º passo: marcar quem participou (opcional) e seguir para os artigos."""
+
+    def __init__(self, user_id, foto):
+        super().__init__(timeout=900)
+        self.user_id, self.foto, self.extras = user_id, foto, []
+        sel = discord.ui.UserSelect(placeholder="Outros oficiais que participaram (opcional)",
+                                    min_values=0, max_values=3, row=0)
+        sel.callback = self._marcar(sel)
+        self.add_item(sel)
+
+    def texto(self):
+        return ("**Marque os outros oficiais** que participaram (se tiver) e clique em **Escolher artigos**.\n"
+                "Só conta no ranking quem for marcado.")
+
+    def _marcar(self, sel):
+        async def cb(i: discord.Interaction):
+            self.extras = list(sel.values)[:3]
+            await i.response.defer()
+        return cb
+
+    @discord.ui.button(label="Escolher artigos", emoji="➡️", style=discord.ButtonStyle.success, row=1)
+    async def seguir(self, i: discord.Interaction, _):
+        view = ArtigosView(self.user_id, self.foto, self.extras)
+        await i.response.edit_message(content=view.texto(), view=view)
+
+
+class RegistrarApreensaoView(BaseView):
+    """Botão fixo do painel do canal de apreensões."""
+
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label="Registrar apreensão", emoji="📸", style=discord.ButtonStyle.primary,
+                       custom_id="apr:registrar")
+    async def abrir(self, i: discord.Interaction, _):
+        if not eh_policia(i.user):
+            return await i.response.send_message("❌ Você não tem permissão para usar isso.", ephemeral=True)
+        await i.response.send_modal(PrintApreensaoModal())
+
+
 @bot.tree.command(name="apreensao", description="Registra uma apreensão: anexe o print, escolha os artigos e preencha o boletim")
 @app_commands.describe(foto="Print da apreensão (obrigatório)", oficial2="Outro oficial que participou",
                        oficial3="Outro oficial que participou", oficial4="Outro oficial que participou")
@@ -1762,7 +1818,8 @@ AJUDA = [
     ("👮 Para todos", [
         ("Registrar-se (botão no canal de registro)", "Faz seu registro. Você preenche nome e ID, escolhe patente e "
          "unidade, e o RH aprova. Depois você recebe os cargos e o apelido `ID | Nome`."),
-        ("/apreensao", "Anexe o **print** no campo `foto` e marque os outros oficiais (se tiver). Escolha os artigos "
+        ("Registrar apreensão (botão) ou /apreensao", "No canal de apreensões, clique em **📸 Registrar apreensão**, "
+         "anexe o **print** e marque os outros oficiais (se tiver). Escolha os artigos "
          "no código penal, preencha infrator, ID, descrição e a redução (se tiver); pena e multa são calculadas sozinhas. "
          "O boletim é postado no canal de apreensões."),
         ("/ausencia", "Informe quantos **dias** vai ficar fora e o motivo. O RH valida e a planilha muda para "
@@ -1818,12 +1875,22 @@ def embed_painel():
                                      "**Atualizar dados**.")
 
 
+def view_do_texto(chave):
+    """Botão que vai junto com o aviso do canal (ausência e apreensão têm botão)."""
+    if chave == "ausencia":
+        return PedirAusenciaView()
+    if chave == "apreensao":
+        return RegistrarApreensaoView()
+    return None
+
+
 async def repostar_texto(ch, chave):
     """Traz o aviso do canal (/texto-<chave>) de volta para baixo, se ele já estava postado lá."""
     try:
         titulo, linhas = TEXTOS_CANAL[chave]
         if await apagar_paineis_antigos(ch, titulo):
-            extra = {"view": PedirAusenciaView()} if chave == "ausencia" else {}
+            view = view_do_texto(chave)
+            extra = {"view": view} if view else {}
             await ch.send(embed=discord.Embed(title=titulo, color=COR, description="\n".join(linhas)), **extra)
     except Exception:  # noqa
         log.exception("nao consegui repostar o texto do canal")
@@ -2122,11 +2189,10 @@ async def curso(i: discord.Interaction):
 # =====================================================================
 TEXTOS_CANAL = {
     "apreensao": ("📌 Como registrar uma apreensão", [
-        "**1.** `/apreensao` + anexe o print e marque quem participou.",
-        "**2.** Escolha os artigos, marque o advogado e clique em **Continuar**.",
+        "**1.** Clique em **📸 Registrar apreensão** aqui embaixo e anexe o print.",
+        "**2.** Marque quem participou, escolha os artigos e o advogado e clique em **Continuar**.",
         "**3.** Preencha o boletim. Pena e multa saem calculadas.",
         "⚠️ Redução só com advogado. Só conta no ranking quem for marcado.",
-        "🚫 Registro escrito à mão não entra no ranking: use sempre o `/apreensao`.",
     ]),
     "ausencia": ("📌 Como pedir ausência", [
         "**1.** Clique no botão **🗓️ Pedir ausência** aqui embaixo.",
@@ -2187,7 +2253,7 @@ async def postar_texto(i: discord.Interaction, chave):
     titulo, linhas = TEXTOS_CANAL[chave]
     await i.response.defer(ephemeral=True)
     await apagar_paineis_antigos(i.channel, titulo)
-    view = PedirAusenciaView() if chave == "ausencia" else None
+    view = view_do_texto(chave)
     await i.channel.send(embed=discord.Embed(title=titulo, color=COR, description="\n".join(linhas)),
                          **({"view": view} if view else {}))
     await i.followup.send("✅ Aviso postado neste canal (o anterior, se tinha, foi apagado).", ephemeral=True)
