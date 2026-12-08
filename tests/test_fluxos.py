@@ -1148,3 +1148,23 @@ class TestTickets(Base):
         txt = kw["file"].fp.getvalue().decode()
         self.assertIn("2 | Comum Dois: oi rh", txt)
         self.assertEqual(kw["file"].filename, "duvida-2.txt")
+
+
+class TestCanalPedidosPromocao(Base):
+    async def test_pedido_do_painel_vai_para_o_canal_de_pedidos(self):
+        pedidos = canal()
+        orig = main.canal_de
+        with patch.object(main, "canal_de", lambda chave, g=None: pedidos if chave == "pedidos_promocao"
+                          else orig(chave, g)):
+            self.plan.linha_info["patente"] = "Aluno"
+            self.comum.nick = "5 | Edu Eps"
+            self.comum.joined_at = main.datetime.now(main.timezone.utc) - main.timedelta(days=10)
+            i = inter(self.comum, self.g)
+            await main.SolicitarPromocaoView().solicitar(i, None)
+        self.assertEqual(pedidos.send.await_count, 1)
+        self.assertEqual(self.c_aprov.send.await_count, 0)
+
+    def test_sem_canal_de_pedidos_usa_aprovacoes(self):
+        self.g.text_channels = [NS(name="📋・aprovacoes-bot", id=11)]
+        with patch.object(main.config, "CH_PEDIDOS_PROMOCAO", None):
+            self.assertIs(main.canal_de("pedidos_promocao", self.g), main.canal_de("aprovacao", self.g))
