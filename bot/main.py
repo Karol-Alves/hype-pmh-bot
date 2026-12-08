@@ -51,7 +51,7 @@ class HypeBot(discord.Client):
                 Planilha, config.SHEET_ID, cred, config.ABA_TESTE, config.PREFIXO_TESTE, "Policia")
         except Exception:  # noqa  (sem modo de teste o bot continua funcionando no servidor principal)
             log.exception("nao consegui preparar a aba de teste")
-        for v in (RegistroView(), AprovacaoView(), AtualizacaoView(), ExoneracaoP3View(), AusenciaView(), PedirAusenciaView(), RegistrarApreensaoView(), PromocaoView(),
+        for v in (RegistroView(), AprovacaoView(), AtualizacaoView(), ExoneracaoP3View(), AusenciaView(), PedirAusenciaView(), RegistrarApreensaoView(), TicketPainelView(), FecharTicketView(), PromocaoView(),
                   SolicitarPromocaoView(), CursoView(), RebaixamentoView()):
             self.add_view(v)
         if config.email_robo():
@@ -1846,8 +1846,8 @@ AJUDA = [
         ("/aprovador", "Libera alguém sem cargo de RH / Alto Comando para aprovar pedidos."),
         ("/texto-...", "Um para cada canal (apreensao, registro, ausencia, promocao, curso, advertencia, exoneracao, "
          "rebaixamento, aprovacoes): posta um aviso curto explicando como usar o canal; o antigo é apagado."),
-        ("/painel_registro e /painel_promocao", "Postam o botão de registro ou o de pedir promoção no canal em que "
-         "você estiver (o painel antigo é apagado)."),
+        ("/painel_registro, /painel_promocao e /painel_ticket", "Postam o botão de registro, o de pedir promoção "
+         "ou o de abrir ticket no canal em que você estiver (o painel antigo é apagado)."),
     ]),
 ]
 
@@ -2025,6 +2025,118 @@ async def enviar_solicitacao_promocao(i: discord.Interaction):
     await i.followup.send(topo + "\n" + "\n".join(linhas) +
                           "\n\nSeu pedido foi enviado. Você recebe uma mensagem no privado quando ele for avaliado.",
                           ephemeral=True)
+
+
+# =====================================================================
+# Tickets (alinhamento / dúvidas): tópico privado só com quem abriu + RH / Alto Comando
+# =====================================================================
+TIPOS_TICKET = {"alinhamento": ("🤝", "Alinhamento"), "duvida": ("❓", "Dúvida")}
+TITULO_PAINEL_TICKET = "🎫 Tickets - Polícia Militar Hype"
+
+
+def embed_painel_ticket():
+    return discord.Embed(title=TITULO_PAINEL_TICKET, color=COR, description=(
+        "Precisa falar com o RH ou o Alto Comando? Abra um ticket.\n\n"
+        "🤝 **Alinhamento:** conversa sobre conduta, função ou situação da PM.\n"
+        "❓ **Dúvida:** pergunta sobre regras, cursos, promoção, bot...\n\n"
+        "Só você e o RH / Alto Comando veem o ticket."))
+
+
+def nome_ticket(tipo, membro):
+    emoji, rotulo = TIPOS_TICKET[tipo]
+    return f"{emoji} {rotulo} - {_apelido(membro)}"[:100]
+
+
+class TicketModal(discord.ui.Modal, title="Abrir ticket"):
+    assunto = discord.ui.TextInput(label="Assunto", style=discord.TextStyle.paragraph, max_length=500,
+                                   placeholder="Explique em poucas palavras o que você precisa")
+
+    def __init__(self, tipo):
+        super().__init__()
+        self.tipo = tipo
+
+    async def on_submit(self, i: discord.Interaction):
+        await abrir_ticket(i, self.tipo, self.assunto.value.strip())
+
+
+async def abrir_ticket(i: discord.Interaction, tipo, assunto):
+    await i.response.defer(ephemeral=True)
+    ch = i.channel
+    nome = nome_ticket(tipo, i.user)
+    for t in list(getattr(ch, "threads", None) or []):
+        if t.name == nome and not getattr(t, "archived", False):
+            return await i.followup.send(f"Você já tem um ticket aberto desse tipo: {t.mention}", ephemeral=True)
+    try:
+        t = await ch.create_thread(name=nome, type=discord.ChannelType.private_thread, invitable=False,
+                                   auto_archive_duration=10080)
+    except discord.Forbidden:
+        return await i.followup.send("❌ Não consegui criar o ticket (o bot precisa da permissão **Criar tópicos "
+                                     "privados** neste canal). Avise o RH.", ephemeral=True)
+    await t.add_user(i.user)
+    for m in list(getattr(i.guild, "members", None) or []):
+        if m.id != i.user.id and not getattr(m, "bot", False) and bot.cargo_aprovador(m):
+            try:
+                await t.add_user(m)
+            except Exception:  # noqa  (um membro que falhar não impede o ticket)
+                log.exception("nao consegui adicionar %s ao ticket", m)
+    emoji, rotulo = TIPOS_TICKET[tipo]
+    emb = discord.Embed(title=f"{emoji} Ticket de {rotulo.lower()}", color=COR, description=assunto or "-",
+                        timestamp=datetime.now(timezone.utc))
+    emb.add_field(name="Aberto por", value=i.user.mention)
+    emb.set_footer(text=f"tk:{i.user.id}")
+    await t.send(content=f"{i.user.mention}, o RH / Alto Comando já foi chamado. Pode escrever aqui.",
+                 embed=emb, view=FecharTicketView())
+    await i.followup.send(f"✅ Ticket aberto: {t.mention}", ephemeral=True)
+
+
+class TicketPainelView(BaseView):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    async def _abrir(self, i, tipo):
+        if not eh_policia(i.user):
+            return await i.response.send_message("❌ Você não tem permissão para usar isso.", ephemeral=True)
+        await i.response.send_modal(TicketModal(tipo))
+
+    @discord.ui.button(label="Alinhamento", emoji="🤝", style=discord.ButtonStyle.primary, custom_id="tk:alinhamento")
+    async def alinhamento(self, i: discord.Interaction, _):
+        await self._abrir(i, "alinhamento")
+
+    @discord.ui.button(label="Dúvida", emoji="❓", style=discord.ButtonStyle.secondary, custom_id="tk:duvida")
+    async def duvida(self, i: discord.Interaction, _):
+        await self._abrir(i, "duvida")
+
+
+class FecharTicketView(BaseView):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label="Fechar ticket", emoji="🔒", style=discord.ButtonStyle.danger, custom_id="tk:fechar")
+    async def fechar(self, i: discord.Interaction, _):
+        dono = None
+        emb = (getattr(i.message, "embeds", None) or [None])[0]
+        rodape = getattr(getattr(emb, "footer", None), "text", "") or ""
+        if rodape.startswith("tk:"):
+            dono = int(rodape[3:]) if rodape[3:].isdigit() else None
+        if i.user.id != dono and not await bot.pode_aprovar(i.user, "todas"):
+            return await i.response.send_message("Só quem abriu ou o RH / Alto Comando podem fechar.",
+                                                 ephemeral=True)
+        await i.response.send_message(f"🔒 Ticket fechado por {i.user.mention}.", allowed_mentions=SEM_MENCAO)
+        try:
+            await i.channel.edit(archived=True, locked=True)
+        except Exception:  # noqa
+            log.exception("nao consegui arquivar o ticket")
+
+
+@bot.tree.command(name="painel_ticket", description="Posta o painel de tickets neste canal (RH / Alto Comando)")
+async def painel_ticket(i: discord.Interaction):
+    if not await bot.pode_aprovar(i.user, "todas"):
+        return await i.response.send_message("Só o RH e o Alto Comando postam o painel.", ephemeral=True)
+    await i.response.defer(ephemeral=True)
+    apagados = await apagar_paineis_antigos(i.channel, TITULO_PAINEL_TICKET)
+    await i.channel.send(embed=embed_painel_ticket(), view=TicketPainelView())
+    await i.followup.send("✅ Painel de tickets postado." +
+                          (f" Apaguei {apagados} painel(is) antigo(s)." if apagados else ""), ephemeral=True)
 
 
 @bot.tree.command(name="painel_promocao", description="Posta o botão para o policial pedir promoção (RH / Alto Comando)")
