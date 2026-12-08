@@ -2028,7 +2028,7 @@ async def enviar_solicitacao_promocao(i: discord.Interaction):
 
 
 # =====================================================================
-# Tickets (alinhamento / dúvidas): canal novo só com quem abriu + RH
+# Tickets (alinhamento / dúvidas): canal novo com quem abriu + RH (marcado) + Alto Comando e staff (sem marcar)
 # =====================================================================
 TIPOS_TICKET = {"alinhamento": ("🤝", "Alinhamento"), "duvida": ("❓", "Dúvida")}
 TITULO_PAINEL_TICKET = "🎫 Tickets - Polícia Militar Hype"
@@ -2039,7 +2039,7 @@ def embed_painel_ticket():
         "Precisa falar com o RH? Abra um ticket.\n\n"
         "🤝 **Alinhamento:** conversa sobre conduta, função ou situação na PM.\n"
         "❓ **Dúvida:** pergunta sobre regras, cursos, promoção, bot...\n\n"
-        "Só você e o RH veem o ticket."))
+        "Só você e a liderança (RH, Alto Comando e staff) veem o ticket."))
 
 
 def nome_canal_ticket(tipo, membro):
@@ -2079,6 +2079,10 @@ async def abrir_ticket(i: discord.Interaction, tipo, assunto):
                                                manage_channels=True, embed_links=True)}
     if rh is not None:
         perms[rh] = pode
+    for nome in ("Alto Comando", "HYPE | STAFF"):     # veem e podem responder, mas não são marcados
+        cargo = achar_cargo(g, nome)
+        if cargo is not None and cargo is not rh:
+            perms[cargo] = pode
     try:
         ch = await g.create_text_channel(nome, category=categoria, overwrites=perms, topic=f"tk:{i.user.id}",
                                          reason=f"Ticket de {tipo} aberto por {i.user}")

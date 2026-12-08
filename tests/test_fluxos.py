@@ -1106,9 +1106,9 @@ class TestTickets(Base):
         perms = kw["overwrites"]
         self.assertIn(self.rh, perms); self.assertIn(self.comum, perms)
         self.assertFalse(perms[self.g.default_role].k["view_channel"])
-        self.assertNotIn(ac := self.g.roles[-2], perms)
+        self.assertIn(self.g.roles[-2], perms)      # Alto Comando vê o canal...
         txt = self.novo.send.call_args.kwargs["content"]
-        self.assertIn("<@&7>", txt); self.assertNotIn("<@&8>", txt)
+        self.assertIn("<@&7>", txt); self.assertNotIn("<@&8>", txt)   # ...mas só o RH é marcado
         self.assertEqual(self.novo.send.call_args.kwargs["embed"].description, "Quero alinhar minha função")
         self.assertIn("<#99>", i.followup.send.call_args.args[0])
 
