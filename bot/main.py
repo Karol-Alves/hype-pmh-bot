@@ -393,6 +393,8 @@ class AtualizarView(BaseView):
 class AtualizarModal(discord.ui.Modal, title="Atualizar meus dados"):
     nome = discord.ui.TextInput(label="Nome e sobrenome (igual ao da cidade)", max_length=40)
     id_novo = discord.ui.TextInput(label="ID (só números)", max_length=7)
+    autorizado = discord.ui.TextInput(label="Autorizado por", max_length=60,
+                                      placeholder="Quem autorizou essa mudança (ex.: 1323 | Rita)")
 
     def __init__(self, info, unidade_atual, unidade):
         super().__init__()
@@ -402,6 +404,10 @@ class AtualizarModal(discord.ui.Modal, title="Atualizar meus dados"):
     async def on_submit(self, i: discord.Interaction):
         nome = " ".join(self.nome.value.split())
         id_ = re.sub(r"\D", "", self.id_novo.value or "")
+        autorizado = " ".join((self.autorizado.value or "").split())
+        if not autorizado:
+            return await i.response.send_message("❌ Diga **quem autorizou** a mudança. "
+                                                 "Clique em **Continuar** de novo.", ephemeral=True)
         if not id_ or len(nome.split()) < 2:
             return await i.response.send_message("❌ Coloque **nome e sobrenome** e o **ID só com números**. "
                                                  "Clique em **Continuar** de novo.", ephemeral=True)
@@ -425,6 +431,7 @@ class AtualizarModal(discord.ui.Modal, title="Atualizar meus dados"):
         emb.add_field(name="ID", value=linha(self.info["id"], id_))
         emb.add_field(name="Nome", value=linha(self.info["nome"], nome))
         emb.add_field(name="Unidade", value=linha(self.unidade_atual, self.unidade))
+        emb.add_field(name="Autorizado por", value=autorizado, inline=False)
         nome = nome.replace("|", "")
         emb.set_footer(text=f"uid:{i.user.id}|{self.info['id']}|{id_}|{nome}|{self.unidade_atual}|{self.unidade}")
         await ch.send(embed=emb, view=AtualizacaoView(), allowed_mentions=SEM_MENCAO)
@@ -534,6 +541,8 @@ class RegistroModal(discord.ui.Modal, title="Registro na Polícia Militar Hype")
                                 placeholder="Igual ao da cidade, ex.: Lucas Alves", max_length=40)
     id_ = discord.ui.TextInput(label="ID (passaporte) da cidade",
                                placeholder="Só números, ex.: 4065", max_length=7)
+    autorizado = discord.ui.TextInput(label="Autorizado por", max_length=60,
+                                      placeholder="Quem autorizou sua entrada (ex.: 1323 | Rita)")
 
     async def on_submit(self, interaction: discord.Interaction):
         nome, erro = regras.validar_nome(self.nome.value)
@@ -544,12 +553,16 @@ class RegistroModal(discord.ui.Modal, title="Registro na Polícia Militar Hype")
         if erro:
             return await interaction.response.send_message(f"❌ {erro}\nClique em **Registrar-se** de novo.",
                                                            ephemeral=True)
+        autorizado = " ".join((self.autorizado.value or "").split())
+        if not autorizado:
+            return await interaction.response.send_message("❌ Diga **quem autorizou** sua entrada.\n"
+                                                           "Clique em **Registrar-se** de novo.", ephemeral=True)
         await interaction.response.defer(ephemeral=True)
         existe = await asyncio.to_thread(P(interaction.guild).buscar_por_id, id_)
         if existe:
             return await interaction.followup.send(
                 f"❌ O ID **{id_}** já está registrado. Se ele é seu, fale com o RH.", ephemeral=True)
-        view = EscolhaView(interaction.user.id, nome, id_)
+        view = EscolhaView(interaction.user.id, nome, id_, autorizado)
         await interaction.followup.send(
             f"Quase lá, **{nome}** (ID {id_})!\n"
             "**1.** Escolha a sua **patente** (quem está entrando agora é **Aluno**).\n"
@@ -560,9 +573,9 @@ class RegistroModal(discord.ui.Modal, title="Registro na Polícia Militar Hype")
 
 
 class EscolhaView(BaseView):
-    def __init__(self, user_id, nome, id_):
+    def __init__(self, user_id, nome, id_, autorizado="-"):
         super().__init__(timeout=600)
-        self.user_id, self.nome, self.id_ = user_id, nome, id_
+        self.user_id, self.nome, self.id_, self.autorizado = user_id, nome, id_, autorizado
         self.patente = self.unidade = self.police_pass = None
         sp = discord.ui.Select(placeholder="1. Patente", options=[
             discord.SelectOption(label="Aluno", description="Quem está entrando agora na PM"),
@@ -610,6 +623,7 @@ class EscolhaView(BaseView):
         emb.add_field(name="Unidade", value=self.unidade)
         emb.add_field(name="Police Pass", value=self.police_pass)
         emb.add_field(name="Usuário", value=f"<@{self.user_id}>")
+        emb.add_field(name="Autorizado por", value=self.autorizado or "-", inline=False)
         emb.set_footer(text=f"uid:{self.user_id}")
         await ch.send(embed=emb, view=AprovacaoView(), allowed_mentions=SEM_MENCAO)
         await i.response.edit_message(
