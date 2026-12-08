@@ -152,10 +152,15 @@ class TestPermissao(Base):
 
 
 class TestRegistro(Base):
-    def modal(self, nome, id_):
+    def modal(self, nome, id_, autorizado="1323 | Rita"):
         m = main.RegistroModal()
-        m.nome, m.id_ = NS(value=nome), NS(value=id_)
+        m.nome, m.id_, m.autorizado = NS(value=nome), NS(value=id_), NS(value=autorizado)
         return m
+
+    async def test_sem_autorizado_por(self):
+        i = inter(self.comum)
+        await self.modal("Lucas Alves", "40", "  ").on_submit(i)
+        self.assertIn("quem autorizou", i.response.send_message.call_args.args[0])
 
     async def test_nome_invalido(self):
         i = inter(self.comum)
@@ -170,10 +175,12 @@ class TestRegistro(Base):
     async def test_valido_abre_escolha(self):
         i = inter(self.comum)
         await self.modal("Lucas Alves", "40").on_submit(i)
-        self.assertIsInstance(i.followup.send.call_args.kwargs["view"], main.EscolhaView)
+        v = i.followup.send.call_args.kwargs["view"]
+        self.assertIsInstance(v, main.EscolhaView)
+        self.assertEqual(v.autorizado, "1323 | Rita")
 
     async def test_envio_exige_escolhas_e_posta_pedido(self):
-        v = main.EscolhaView(901, "Lucas Alves", "40")
+        v = main.EscolhaView(901, "Lucas Alves", "40", "1323 | Rita")
         i = inter(self.comum)
         await v.enviar(i, None)
         self.assertIn("Escolha", i.response.send_message.call_args.args[0])
@@ -189,6 +196,7 @@ class TestRegistro(Base):
         campos = {f.name: f.value for f in emb.fields}
         self.assertEqual((campos["Nome"], campos["ID"], campos["Patente"], campos["Unidade"], campos["Police Pass"]),
                          ("Lucas Alves", "40", "Soldado", "GAT", "Sim"))
+        self.assertEqual(campos["Autorizado por"], "1323 | Rita")
         self.assertEqual(emb.footer.text, "uid:901")
 
     def pedido(self, id_="40", unidade="RPM", police_pass="Não"):
@@ -261,10 +269,16 @@ class TestRegistro(Base):
         await view.continuar(i, None)
         modal = i.response.send_modal.call_args.args[0]
         modal.nome, modal.id_novo = NS(value="Edu  Novo"), NS(value="55")
+        modal.autorizado = NS(value="")
+        i = inter(self.comum, self.g)
+        await modal.on_submit(i)
+        self.assertIn("quem autorizou", i.response.send_message.call_args.args[0])
+        modal.autorizado = NS(value="1323 |  Rita")
         i = inter(self.comum, self.g)
         await modal.on_submit(i)
         emb = self.c_aprov.send.call_args.kwargs["embed"]
         c = {f.name: f.value for f in emb.fields}
+        self.assertEqual(c["Autorizado por"], "1323 | Rita")
         self.assertEqual(c["ID"], "~~5~~ → **55**")
         self.assertEqual(c["Unidade"], "~~RPM~~ → **GAT**")
         # RH aprova: planilha, apelido e cargo de unidade
@@ -286,7 +300,7 @@ class TestRegistro(Base):
         self.assertIn("Não te achei", i.response.send_message.call_args.args[0])
         self.plan.ids["5"] = 13
         modal = main.AtualizarModal(self.plan.linha_info, "RPM", "RPM")
-        modal.nome, modal.id_novo = NS(value="Edu Eps"), NS(value="5")
+        modal.nome, modal.id_novo, modal.autorizado = NS(value="Edu Eps"), NS(value="5"), NS(value="Rita")
         i = inter(self.comum, self.g)
         await modal.on_submit(i)
         self.assertIn("Nada mudou", i.response.send_message.call_args.args[0])
