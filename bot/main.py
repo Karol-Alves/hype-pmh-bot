@@ -1761,7 +1761,7 @@ AJUDA = [
          "AUSÊNCIA; na volta, ela volta sozinha para ATIVO."),
         ("/minha_ficha", "Mostra sua patente, unidade, cursos, apreensões e o que falta para subir."),
         ("Solicitar promoção (botão)", "Clique no botão do painel de promoção: o bot confere suas apreensões, "
-         "seu tempo de PM e seus cursos. Se não bater, já recusa e diz o que falta. Vale de Aluno até Cabo."),
+         "seu tempo de PM e seus cursos e manda o pedido ao RH mostrando o que falta. Vale de Aluno até Cabo."),
     ]),
     ("🎖️ Comandantes", [
         ("/promocao", "Pede a promoção de alguém para a próxima patente (exige os 4 cursos básicos). Vai para o RH "
@@ -1857,8 +1857,8 @@ TITULO_PAINEL_PROMOCAO = "⬆️ Solicitar promoção"
 
 def embed_painel_promocao():
     return discord.Embed(title=TITULO_PAINEL_PROMOCAO, color=COR,
-                         description="Clique em **Solicitar promoção**. O bot confere sozinho se você já cumpre os "
-                                     "requisitos da sua patente.\n\n" + "\n".join(
+                         description="Clique em **Solicitar promoção**. O bot confere seus requisitos e manda o pedido "
+                                     "para o RH avaliar.\n\n" + "\n".join(
                                          regras.requisito_proxima(p) for p in PATENTES_AUTO_PEDIDO))
 
 
@@ -1918,10 +1918,6 @@ async def enviar_solicitacao_promocao(i: discord.Interaction):
     faltam = [n for n, c in zip(regras.NOMES_CURSOS[:regras.CURSOS_BASICOS], info["cursos"]) if not c]
     linhas.append("✅ Cursos básicos" if not faltam else "❌ Cursos básicos: faltam " + ", ".join(faltam))
     ok = ok and not faltam
-    if not ok:
-        return await i.followup.send(f"❌ **Pedido recusado:** você ainda não cumpre os requisitos para "
-                                     f"**{nova}**.\n" + "\n".join(linhas) +
-                                     "\n\nQuando cumprir, clique em **Solicitar promoção** de novo.", ephemeral=True)
     ch = canal_de("aprovacao", i.guild)
     if ch is None:
         return await i.followup.send("❌ Não achei o canal de aprovações. Avise o RH.", ephemeral=True)
@@ -1931,7 +1927,9 @@ async def enviar_solicitacao_promocao(i: discord.Interaction):
         confirmar.append(f"Confirmar as {mentorias} mentorias realizadas.")
     if obs:
         confirmar.append(obs)
-    emb = discord.Embed(title="⬆️ Pedido de promoção (conferido pelo bot)", color=discord.Color.blurple(),
+    titulo = ("⬆️ Pedido de promoção (conferido pelo bot)" if ok
+              else "⚠️ Pedido de promoção (NÃO cumpre os requisitos)")
+    emb = discord.Embed(title=titulo, color=discord.Color.blurple() if ok else discord.Color.orange(),
                         description="\n".join(linhas) + (f"\n\n**RH:** " + " ".join(confirmar) if confirmar else ""),
                         timestamp=datetime.now(timezone.utc))
     emb.add_field(name="Pessoa", value=i.user.mention)
@@ -1940,11 +1938,16 @@ async def enviar_solicitacao_promocao(i: discord.Interaction):
     emb.add_field(name="Unidade", value=info["unidade"])
     emb.add_field(name="De", value=patente)
     emb.add_field(name="Para", value=nova)
-    emb.add_field(name="Motivo", value=f"Cumpriu os requisitos (apreensões contadas no {fonte})", inline=False)
+    emb.add_field(name="Motivo", value=(f"Cumpriu os requisitos (apreensões contadas no {fonte})" if ok else
+                                        f"Pediu mesmo sem cumprir os requisitos (apreensões contadas no {fonte})"),
+                  inline=False)
     emb.add_field(name="Solicitante", value=i.user.mention)
     emb.set_footer(text=f"promo:{i.user.id}|sol:{i.user.id}")
     await ch.send(embed=emb, view=PromocaoView(), allowed_mentions=SEM_MENCAO)
-    await i.followup.send(f"✅ Você cumpre os requisitos para **{nova}**!\n" + "\n".join(linhas) +
+    topo = (f"✅ Você cumpre os requisitos para **{nova}**!" if ok else
+            f"⚠️ Você ainda não cumpre todos os requisitos para **{nova}**, mas o pedido foi enviado. "
+            "O RH / Alto Comando decide.")
+    await i.followup.send(topo + "\n" + "\n".join(linhas) +
                           "\n\nSeu pedido foi enviado. Você recebe uma mensagem no privado quando ele for avaliado.",
                           ephemeral=True)
 
