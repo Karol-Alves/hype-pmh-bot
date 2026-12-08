@@ -29,6 +29,8 @@ def instalar_discord():
         def __init__(self, label, description=None, value=None, default=False):
             self.label, self.description, self.default = label, description, default
             self.value = label if value is None else value
+    class File:
+        def __init__(self, fp, filename=None): self.fp, self.filename = fp, filename
     class PermissionOverwrite:
         def __init__(self, **k): self.k = k
     class ChannelType:
@@ -126,7 +128,7 @@ def instalar_discord():
     tasks = types.SimpleNamespace(loop=lambda **k: (lambda f: Loop(f)))
 
     for k, v in dict(Forbidden=Forbidden, NotFound=NotFound, Object=Object, Member=Member, Guild=Guild,
-                     Role=Role, ChannelType=ChannelType, PermissionOverwrite=PermissionOverwrite, Interaction=Interaction, Attachment=Attachment, SelectOption=SelectOption, ButtonStyle=ButtonStyle,
+                     Role=Role, ChannelType=ChannelType, PermissionOverwrite=PermissionOverwrite, File=File, Interaction=Interaction, Attachment=Attachment, SelectOption=SelectOption, ButtonStyle=ButtonStyle,
                      Color=Color, TextStyle=TextStyle, AllowedMentions=AllowedMentions, Intents=Intents, Embed=Embed,
                      Client=Client, ui=ui, app_commands=app_commands).items():
         setattr(d, k, v)

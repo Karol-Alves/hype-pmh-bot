@@ -1126,6 +1126,25 @@ class TestTickets(Base):
         self.assertIn("Só quem abriu ou o RH", i.response.send_message.call_args.args[0])
         rh = membro(951, "8 | Do Rh", [role("★ | RH")])
         i = inter(rh, self.g); i.channel.topic = f"tk:{self.comum.id}"; i.channel.delete = AsyncMock()
-        with patch.object(main.asyncio, "sleep", AsyncMock()):
+        i.channel.name = "duvida-2"
+        hora = main.datetime(2026, 12, 8, 2, 0, tzinfo=main.timezone.utc)
+        msgs = [NS(author=NS(bot=True, display_name="PMH Bot"), content="abriu", attachments=[], created_at=hora,
+                   embeds=[NS(footer=NS(text="tk:901"), description="Como faço o curso?")]),
+                NS(author=NS(bot=False, display_name="2 | Comum Dois"), content="oi rh", attachments=[],
+                   created_at=hora, embeds=[])]
+
+        async def hist(limit=None, oldest_first=False):
+            for m in msgs:
+                yield m
+        i.channel.history = hist
+        logs = canal()
+        with patch.object(main.asyncio, "sleep", AsyncMock()), \
+             patch.object(main, "canal_de", lambda chave, g=None: logs if chave == "tickets_log" else None):
             await main.FecharTicketView().fechar(i, None)
         i.channel.delete.assert_awaited()
+        kw = logs.send.call_args.kwargs
+        c = {f.name: f.value for f in kw["embed"].fields}
+        self.assertEqual((c["Aberto por"], c["Assunto"], c["Mensagens"]), ("<@901>", "Como faço o curso?", "1"))
+        txt = kw["file"].fp.getvalue().decode()
+        self.assertIn("2 | Comum Dois: oi rh", txt)
+        self.assertEqual(kw["file"].filename, "duvida-2.txt")

@@ -29,6 +29,10 @@ CH_APREENSOES = _canal("CHANNEL_APREENSOES_ID")        # opcional: onde o bot re
 CH_RANKING = _canal("CHANNEL_RANKING_ID")              # opcional (padrao: canal de apreensoes)
 CH_ADVERTENCIAS = _canal("CHANNEL_ADVERTENCIAS_ID", "advertencias")   # onde o bot posta as advertencias
 CH_PROMOCOES = _canal("CHANNEL_PROMOCOES_ID", "promocoes")            # onde o bot publica as promocoes aprovadas
+CH_TICKETS_LOG = _canal("CHANNEL_TICKETS_LOG_ID")    # onde fica o historico dos tickets fechados
+# Ler o texto das mensagens (histórico dos tickets). Precisa ligar "Message Content Intent" no Discord Developer
+# Portal ANTES de colocar LER_MENSAGENS=1 no Railway, senão o bot não conecta.
+LER_MENSAGENS = os.getenv("LER_MENSAGENS", "").strip().lower() in ("1", "true", "sim")
 SHEET_ID = os.getenv("SHEET_ID", "")
 # Servidor de teste (ex.: "palmeiras"): qualquer servidor que NAO seja o GUILD_ID usa a aba de teste,
 # uma copia da Policia criada sozinha, e abas auxiliares com o prefixo abaixo. A planilha real nao e tocada.
@@ -39,7 +43,7 @@ NOMES_CANAIS = {
     "registro": "registro", "aprovacao": "aprovacoes-bot", "exoneracoes": "exoneracoes",
     "ausencias": "logs-ausencia", "ausencias_publico": "registrar-ausencia", "conferencia": "aprovacoes-bot", "apreensoes": "registro-apreensao",
     "ranking": "registro-apreensao", "advertencias": "advertencias", "promocoes": "promocoes",
-    "rebaixamentos": "rebaixamento",
+    "rebaixamentos": "rebaixamento", "tickets_log": "logs-tickets",
 }
 APPROVER_ROLE_NAMES = [n.strip().lower() for n in
                        os.getenv("APPROVER_ROLE_NAMES", "Alto Comando,RH,Comando RH").split(",") if n.strip()]

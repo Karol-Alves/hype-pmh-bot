@@ -5,6 +5,7 @@ Qualquer outro servidor (ex.: o de teste "palmeiras"): usa a aba "Teste - Polici
 então dá para testar tudo sem mexer na planilha real.
 """
 import asyncio
+import io
 import logging
 import re
 import time
@@ -24,6 +25,7 @@ log = logging.getLogger("hype")
 
 intents = discord.Intents.default()
 intents.members = True
+intents.message_content = config.LER_MENSAGENS
 
 COR = 0x1F4E8C          # azul da PM
 SEM_MENCAO = None       # preenchido depois (discord.AllowedMentions.none())
@@ -192,6 +194,7 @@ def canal_de(chave, guild=None):
             "advertencias": config.CH_ADVERTENCIAS,
             "promocoes": config.CH_PROMOCOES,
             "rebaixamentos": None,
+            "tickets_log": config.CH_TICKETS_LOG,
         }.get(chave)
         achado = canal(ref, guild) if ref is not None else None
         achado = achado or canal(config.NOMES_CANAIS.get(chave), guild)
@@ -2079,8 +2082,8 @@ async def abrir_ticket(i: discord.Interaction, tipo, assunto):
                                                manage_channels=True, embed_links=True)}
     if rh is not None:
         perms[rh] = pode
-    for nome in ("Alto Comando", "HYPE | STAFF"):     # veem e podem responder, mas não são marcados
-        cargo = achar_cargo(g, nome)
+    for nome_cargo in ("Alto Comando", "HYPE | STAFF"):     # veem e podem responder, mas não são marcados
+        cargo = achar_cargo(g, nome_cargo)
         if cargo is not None and cargo is not rh:
             perms[cargo] = pode
     try:
@@ -2118,6 +2121,40 @@ class TicketPainelView(BaseView):
         await self._abrir(i, "duvida")
 
 
+async def registrar_ticket_fechado(i: discord.Interaction, dono):
+    """Posta no canal de logs dos tickets quem abriu, quem fechou e o histórico da conversa em .txt. Nunca falha."""
+    try:
+        ch = i.channel
+        linhas, assunto, n = [], "-", 0
+        async for m in ch.history(limit=None, oldest_first=True):
+            quando = m.created_at.astimezone(BR).strftime("%d/%m %H:%M") if getattr(m, "created_at", None) else ""
+            texto = m.content or ""
+            if getattr(m.author, "bot", False) and m.embeds and str(m.embeds[0].footer.text or "").startswith("tk:"):
+                assunto = m.embeds[0].description or "-"
+                texto = (texto + f"\n[assunto] {assunto}").strip()
+            anexos = " ".join(a.url for a in (getattr(m, "attachments", None) or []))
+            if not texto and not anexos:
+                texto = "(sem texto)" if config.LER_MENSAGENS else "(texto não disponível)"
+            linhas.append(f"[{quando}] {m.author.display_name}: {texto}" + (f" {anexos}" if anexos else ""))
+            n += 0 if getattr(m.author, "bot", False) else 1
+        log_ch = canal_de("tickets_log", i.guild)
+        if log_ch is None:
+            return log.warning("canal de logs dos tickets nao encontrado")
+        tipo = ch.name.split("-")[0]
+        emoji, rotulo = TIPOS_TICKET.get(tipo, ("🎫", tipo))
+        emb = discord.Embed(title=f"{emoji} Ticket de {rotulo.lower()} fechado", color=COR,
+                            timestamp=datetime.now(timezone.utc))
+        emb.add_field(name="Canal", value=ch.name)
+        emb.add_field(name="Aberto por", value=f"<@{dono}>" if dono else "-")
+        emb.add_field(name="Fechado por", value=i.user.mention)
+        emb.add_field(name="Mensagens", value=str(n))
+        emb.add_field(name="Assunto", value=assunto[:1000], inline=False)
+        arquivo = discord.File(io.BytesIO("\n".join(linhas).encode("utf-8")), filename=f"{ch.name}.txt")
+        await log_ch.send(embed=emb, file=arquivo, allowed_mentions=SEM_MENCAO)
+    except Exception:  # noqa
+        log.exception("nao consegui registrar o historico do ticket")
+
+
 class FecharTicketView(BaseView):
     def __init__(self):
         super().__init__(timeout=None)
@@ -2130,6 +2167,7 @@ class FecharTicketView(BaseView):
             return await i.response.send_message("Só quem abriu ou o RH podem fechar.", ephemeral=True)
         await i.response.send_message(f"🔒 Ticket fechado por {i.user.mention}. O canal será apagado em 5 segundos.",
                                       allowed_mentions=SEM_MENCAO)
+        await registrar_ticket_fechado(i, dono)
         await asyncio.sleep(5)
         try:
             await i.channel.delete(reason=f"Ticket fechado por {i.user}")
