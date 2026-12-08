@@ -788,24 +788,26 @@ class TestPainelPromocao(Base):
         self.assertIn("✅ Apreensões: 16 de 15", emb.description)
         self.assertIn("cumpre os requisitos", i.followup.send.call_args.args[0])
 
-    async def test_nao_cumpre_ja_recusa(self):
+    async def test_nao_cumpre_pede_mesmo_assim(self):
         self.plan.linha_info["patente"] = "Aluno"
         self.canal_apreensoes(4)
         i = self.policial(3)
         await main.SolicitarPromocaoView().solicitar(i, None)
         txt = i.followup.send.call_args.args[0]
-        self.assertIn("Pedido recusado", txt)
+        self.assertIn("pedido foi enviado", txt)
         self.assertIn("faltam 11", txt)
         self.assertIn("faltam 4", txt)
-        self.assertEqual(self.c_aprov.send.await_count, 0)
+        emb = self.c_aprov.send.call_args.kwargs["embed"]
+        self.assertIn("NÃO cumpre", emb.title)
+        self.assertIn("faltam 11", emb.description)
 
-    async def test_sem_cursos_basicos_recusa(self):
+    async def test_sem_cursos_basicos_pede_mesmo_assim(self):
         self.plan.linha_info.update(patente="Aluno", cursos=[True, False, True, False, True, True])
         self.canal_apreensoes(20)
         i = self.policial(30)
         await main.SolicitarPromocaoView().solicitar(i, None)
         self.assertIn("faltam A.C, P.N", i.followup.send.call_args.args[0])
-        self.assertEqual(self.c_aprov.send.await_count, 0)
+        self.assertIn("faltam A.C, P.N", self.c_aprov.send.call_args.kwargs["embed"].description)
 
     async def test_soldado_pede_e_rh_confere_mentorias(self):
         self.canal_apreensoes(31)
