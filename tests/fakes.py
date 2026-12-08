@@ -85,10 +85,18 @@ def instalar_discord():
     class Select:
         def __init__(self, placeholder=None, options=None, **k): self.options, self.callback = options, None
 
+    class UserSelect:
+        def __init__(self, **k): self.values, self.callback = [], None
+    class FileUpload:
+        def __init__(self, **k): self.values = []
+    class Label:
+        def __init__(self, text=None, description=None, component=None, **k): self.component = component
+
     def button(**k):
         return lambda f: f
 
-    ui = types.SimpleNamespace(View=View, Modal=Modal, TextInput=TextInput, Select=Select, button=button)
+    ui = types.SimpleNamespace(View=View, Modal=Modal, TextInput=TextInput, Select=Select, button=button,
+                               UserSelect=UserSelect, FileUpload=FileUpload, Label=Label)
 
     class Choice:
         def __init__(self, name, value): self.name, self.value = name, value
