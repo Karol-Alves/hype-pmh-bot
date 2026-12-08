@@ -5,7 +5,7 @@ import os
 import sys
 import unittest
 from types import SimpleNamespace as NS
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from tests import fakes
 
@@ -994,3 +994,33 @@ class TestServidorDeTeste(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPainelApreensao(Base):
+    def setUp(self):
+        super().setUp()
+        self.ch = canal(); self.ch.id = 77; self.ch.name = "registro-apreensão"
+        antigo = main.bot.user; self.addCleanup(setattr, main.bot, "user", antigo); main.bot.user = NS(id=1)
+        aviso = NS(author=NS(id=1),
+                   embeds=[NS(title="📌 Como registrar uma apreensão")], content="", delete=AsyncMock())
+        self.aviso = aviso
+
+        async def hist(limit=None):
+            yield aviso
+        self.ch.history = hist
+        self.g.text_channels = [self.ch]
+
+    async def test_registro_manual_traz_o_painel_para_baixo(self):
+        with patch.object(main, "canal_de", return_value=self.ch):
+            await main.bot.on_message(NS(author=NS(bot=False), guild=self.g, channel=self.ch))
+        self.aviso.delete.assert_awaited()
+        emb = self.ch.send.call_args.kwargs["embed"]
+        self.assertIn("Como registrar uma apreensão", emb.title)
+        self.assertIn("/apreensao", emb.description)
+
+    async def test_mensagem_do_bot_ou_outro_canal_nao_reposta(self):
+        outro = canal(); outro.id = 5
+        with patch.object(main, "canal_de", return_value=self.ch):
+            await main.bot.on_message(NS(author=NS(bot=True), guild=self.g, channel=self.ch))
+            await main.bot.on_message(NS(author=NS(bot=False), guild=self.g, channel=outro))
+        self.assertEqual(self.ch.send.await_count, 0)
