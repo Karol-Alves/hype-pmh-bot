@@ -5,6 +5,7 @@ Qualquer outro servidor (ex.: o de teste "palmeiras"): usa a aba "Teste - Polici
 então dá para testar tudo sem mexer na planilha real.
 """
 import asyncio
+import io
 import logging
 import re
 import time
@@ -24,6 +25,7 @@ log = logging.getLogger("hype")
 
 intents = discord.Intents.default()
 intents.members = True
+intents.message_content = config.LER_MENSAGENS
 
 COR = 0x1F4E8C          # azul da PM
 SEM_MENCAO = None       # preenchido depois (discord.AllowedMentions.none())
@@ -78,6 +80,8 @@ class HypeBot(discord.Client):
         for g in self.guilds:
             if g.id != config.GUILD_ID:
                 await self._sincronizar(g)
+            else:
+                await garantir_canal_logs_tickets(g)
 
     async def on_guild_join(self, guild):
         await self._sincronizar(guild)
@@ -192,6 +196,7 @@ def canal_de(chave, guild=None):
             "advertencias": config.CH_ADVERTENCIAS,
             "promocoes": config.CH_PROMOCOES,
             "rebaixamentos": None,
+            "tickets_log": config.CH_TICKETS_LOG,
             "pedidos_promocao": config.CH_PEDIDOS_PROMOCAO,
         }.get(chave)
         achado = canal(ref, guild) if ref is not None else None
@@ -2032,7 +2037,7 @@ async def enviar_solicitacao_promocao(i: discord.Interaction):
 
 
 # =====================================================================
-# Tickets (alinhamento / dúvidas): tópico privado só com quem abriu + RH / Alto Comando
+# Tickets (alinhamento / dúvidas): canal novo com quem abriu + RH (marcado) + Alto Comando e staff (sem marcar)
 # =====================================================================
 TIPOS_TICKET = {"alinhamento": ("🤝", "Alinhamento"), "duvida": ("❓", "Dúvida")}
 TITULO_PAINEL_TICKET = "🎫 Tickets - Polícia Militar Hype"
@@ -2040,15 +2045,19 @@ TITULO_PAINEL_TICKET = "🎫 Tickets - Polícia Militar Hype"
 
 def embed_painel_ticket():
     return discord.Embed(title=TITULO_PAINEL_TICKET, color=COR, description=(
-        "Precisa falar com o RH ou o Alto Comando? Abra um ticket.\n\n"
-        "🤝 **Alinhamento:** conversa sobre conduta, função ou situação da PM.\n"
+        "Precisa falar com o RH? Abra um ticket.\n\n"
+        "🤝 **Alinhamento:** conversa sobre conduta, função ou situação na PM.\n"
         "❓ **Dúvida:** pergunta sobre regras, cursos, promoção, bot...\n\n"
-        "Só você e o RH / Alto Comando veem o ticket."))
+        "Só você e a liderança (RH, Alto Comando e staff) veem o ticket."))
 
 
-def nome_ticket(tipo, membro):
-    emoji, rotulo = TIPOS_TICKET[tipo]
-    return f"{emoji} {rotulo} - {_apelido(membro)}"[:100]
+def nome_canal_ticket(tipo, membro):
+    id_ = regras.id_do_apelido(_apelido(membro)) or str(membro.id)
+    return f"{tipo}-{id_}"
+
+
+def eh_rh(membro) -> bool:
+    return any(_palavras(r.name)[-1:] == ["rh"] for r in getattr(membro, "roles", []) or [])
 
 
 class TicketModal(discord.ui.Modal, title="Abrir ticket"):
@@ -2065,32 +2074,39 @@ class TicketModal(discord.ui.Modal, title="Abrir ticket"):
 
 async def abrir_ticket(i: discord.Interaction, tipo, assunto):
     await i.response.defer(ephemeral=True)
-    ch = i.channel
-    nome = nome_ticket(tipo, i.user)
-    for t in list(getattr(ch, "threads", None) or []):
-        if t.name == nome and not getattr(t, "archived", False):
-            return await i.followup.send(f"Você já tem um ticket aberto desse tipo: {t.mention}", ephemeral=True)
+    g = i.guild
+    categoria = getattr(i.channel, "category", None)
+    nome = nome_canal_ticket(tipo, i.user)
+    for c in list(getattr(g, "text_channels", None) or []):
+        if c.name == nome:
+            return await i.followup.send(f"Você já tem um ticket aberto desse tipo: {c.mention}", ephemeral=True)
+    rh = achar_cargo(g, "RH")
+    pode = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True,
+                                       attach_files=True, embed_links=True)
+    perms = {g.default_role: discord.PermissionOverwrite(view_channel=False), i.user: pode,
+             g.me: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True,
+                                               manage_channels=True, embed_links=True)}
+    if rh is not None:
+        perms[rh] = pode
+    for nome_cargo in ("Alto Comando", "HYPE | STAFF"):     # veem e podem responder, mas não são marcados
+        cargo = achar_cargo(g, nome_cargo)
+        if cargo is not None and cargo is not rh:
+            perms[cargo] = pode
     try:
-        t = await ch.create_thread(name=nome, type=discord.ChannelType.private_thread, invitable=False,
-                                   auto_archive_duration=10080)
+        ch = await g.create_text_channel(nome, category=categoria, overwrites=perms, topic=f"tk:{i.user.id}",
+                                         reason=f"Ticket de {tipo} aberto por {i.user}")
     except discord.Forbidden:
-        return await i.followup.send("❌ Não consegui criar o ticket (o bot precisa da permissão **Criar tópicos "
-                                     "privados** neste canal). Avise o RH.", ephemeral=True)
-    await t.add_user(i.user)
-    for m in list(getattr(i.guild, "members", None) or []):
-        if m.id != i.user.id and not getattr(m, "bot", False) and bot.cargo_aprovador(m):
-            try:
-                await t.add_user(m)
-            except Exception:  # noqa  (um membro que falhar não impede o ticket)
-                log.exception("nao consegui adicionar %s ao ticket", m)
+        return await i.followup.send("❌ Não consegui criar o canal do ticket (o bot precisa da permissão "
+                                     "**Gerenciar canais** nesta categoria). Avise o RH.", ephemeral=True)
     emoji, rotulo = TIPOS_TICKET[tipo]
     emb = discord.Embed(title=f"{emoji} Ticket de {rotulo.lower()}", color=COR, description=assunto or "-",
                         timestamp=datetime.now(timezone.utc))
     emb.add_field(name="Aberto por", value=i.user.mention)
     emb.set_footer(text=f"tk:{i.user.id}")
-    await t.send(content=f"{i.user.mention}, o RH / Alto Comando já foi chamado. Pode escrever aqui.",
-                 embed=emb, view=FecharTicketView())
-    await i.followup.send(f"✅ Ticket aberto: {t.mention}", ephemeral=True)
+    chamada = f"{i.user.mention} {rh.mention if rh is not None else ''}".strip()
+    await ch.send(content=f"{chamada}\nO RH já foi avisado. Pode escrever aqui.", embed=emb,
+                  view=FecharTicketView())
+    await i.followup.send(f"✅ Ticket aberto: {ch.mention}", ephemeral=True)
 
 
 class TicketPainelView(BaseView):
@@ -2111,25 +2127,79 @@ class TicketPainelView(BaseView):
         await self._abrir(i, "duvida")
 
 
+async def garantir_canal_logs_tickets(g):
+    """Cria o canal logs-tickets na categoria de Logs se ele ainda não existir (só RH, Alto Comando e o bot veem)."""
+    try:
+        if canal_de("tickets_log", g) is not None:
+            return
+        cat = next((c for c in getattr(g, "categories", []) or [] if "logs" in _palavras(c.name)), None)
+        perms = {g.default_role: discord.PermissionOverwrite(view_channel=False),
+                 g.me: discord.PermissionOverwrite(view_channel=True, send_messages=True, attach_files=True,
+                                                   embed_links=True, read_message_history=True)}
+        for nome_cargo in ("RH", "Alto Comando"):
+            cargo = achar_cargo(g, nome_cargo)
+            if cargo is not None:
+                perms[cargo] = discord.PermissionOverwrite(view_channel=True, read_message_history=True,
+                                                           send_messages=False)
+        await g.create_text_channel(config.NOMES_CANAIS["tickets_log"], category=cat, overwrites=perms,
+                                    reason="Histórico dos tickets fechados (PMH Bot)")
+        log.info("canal logs-tickets criado")
+    except Exception:  # noqa  (sem permissão: o histórico só não é postado)
+        log.exception("nao consegui criar o canal logs-tickets")
+
+
+async def registrar_ticket_fechado(i: discord.Interaction, dono):
+    """Posta no canal de logs dos tickets quem abriu, quem fechou e o histórico da conversa em .txt. Nunca falha."""
+    try:
+        ch = i.channel
+        linhas, assunto, n = [], "-", 0
+        async for m in ch.history(limit=None, oldest_first=True):
+            quando = m.created_at.astimezone(BR).strftime("%d/%m %H:%M") if getattr(m, "created_at", None) else ""
+            texto = m.content or ""
+            if getattr(m.author, "bot", False) and m.embeds and str(m.embeds[0].footer.text or "").startswith("tk:"):
+                assunto = m.embeds[0].description or "-"
+                texto = (texto + f"\n[assunto] {assunto}").strip()
+            anexos = " ".join(a.url for a in (getattr(m, "attachments", None) or []))
+            if not texto and not anexos:
+                texto = "(sem texto)" if config.LER_MENSAGENS else "(texto não disponível)"
+            linhas.append(f"[{quando}] {m.author.display_name}: {texto}" + (f" {anexos}" if anexos else ""))
+            n += 0 if getattr(m.author, "bot", False) else 1
+        log_ch = canal_de("tickets_log", i.guild)
+        if log_ch is None:
+            return log.warning("canal de logs dos tickets nao encontrado")
+        tipo = ch.name.split("-")[0]
+        emoji, rotulo = TIPOS_TICKET.get(tipo, ("🎫", tipo))
+        emb = discord.Embed(title=f"{emoji} Ticket de {rotulo.lower()} fechado", color=COR,
+                            timestamp=datetime.now(timezone.utc))
+        emb.add_field(name="Canal", value=ch.name)
+        emb.add_field(name="Aberto por", value=f"<@{dono}>" if dono else "-")
+        emb.add_field(name="Fechado por", value=i.user.mention)
+        emb.add_field(name="Mensagens", value=str(n))
+        emb.add_field(name="Assunto", value=assunto[:1000], inline=False)
+        arquivo = discord.File(io.BytesIO("\n".join(linhas).encode("utf-8")), filename=f"{ch.name}.txt")
+        await log_ch.send(embed=emb, file=arquivo, allowed_mentions=SEM_MENCAO)
+    except Exception:  # noqa
+        log.exception("nao consegui registrar o historico do ticket")
+
+
 class FecharTicketView(BaseView):
     def __init__(self):
         super().__init__(timeout=None)
 
     @discord.ui.button(label="Fechar ticket", emoji="🔒", style=discord.ButtonStyle.danger, custom_id="tk:fechar")
     async def fechar(self, i: discord.Interaction, _):
-        dono = None
-        emb = (getattr(i.message, "embeds", None) or [None])[0]
-        rodape = getattr(getattr(emb, "footer", None), "text", "") or ""
-        if rodape.startswith("tk:"):
-            dono = int(rodape[3:]) if rodape[3:].isdigit() else None
-        if i.user.id != dono and not await bot.pode_aprovar(i.user, "todas"):
-            return await i.response.send_message("Só quem abriu ou o RH / Alto Comando podem fechar.",
-                                                 ephemeral=True)
-        await i.response.send_message(f"🔒 Ticket fechado por {i.user.mention}.", allowed_mentions=SEM_MENCAO)
+        topo = getattr(i.channel, "topic", "") or ""
+        dono = int(topo[3:]) if topo.startswith("tk:") and topo[3:].isdigit() else None
+        if i.user.id != dono and not eh_rh(i.user):
+            return await i.response.send_message("Só quem abriu ou o RH podem fechar.", ephemeral=True)
+        await i.response.send_message(f"🔒 Ticket fechado por {i.user.mention}. O canal será apagado em 5 segundos.",
+                                      allowed_mentions=SEM_MENCAO)
+        await registrar_ticket_fechado(i, dono)
+        await asyncio.sleep(5)
         try:
-            await i.channel.edit(archived=True, locked=True)
+            await i.channel.delete(reason=f"Ticket fechado por {i.user}")
         except Exception:  # noqa
-            log.exception("nao consegui arquivar o ticket")
+            log.exception("nao consegui apagar o canal do ticket")
 
 
 @bot.tree.command(name="painel_ticket", description="Posta o painel de tickets neste canal (RH / Alto Comando)")
