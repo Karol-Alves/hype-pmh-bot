@@ -2028,7 +2028,7 @@ async def enviar_solicitacao_promocao(i: discord.Interaction):
 
 
 # =====================================================================
-# Tickets (alinhamento / dúvidas): tópico privado só com quem abriu + RH / Alto Comando
+# Tickets (alinhamento / dúvidas): canal novo só com quem abriu + RH
 # =====================================================================
 TIPOS_TICKET = {"alinhamento": ("🤝", "Alinhamento"), "duvida": ("❓", "Dúvida")}
 TITULO_PAINEL_TICKET = "🎫 Tickets - Polícia Militar Hype"
@@ -2036,15 +2036,19 @@ TITULO_PAINEL_TICKET = "🎫 Tickets - Polícia Militar Hype"
 
 def embed_painel_ticket():
     return discord.Embed(title=TITULO_PAINEL_TICKET, color=COR, description=(
-        "Precisa falar com o RH ou o Alto Comando? Abra um ticket.\n\n"
-        "🤝 **Alinhamento:** conversa sobre conduta, função ou situação da PM.\n"
+        "Precisa falar com o RH? Abra um ticket.\n\n"
+        "🤝 **Alinhamento:** conversa sobre conduta, função ou situação na PM.\n"
         "❓ **Dúvida:** pergunta sobre regras, cursos, promoção, bot...\n\n"
-        "Só você e o RH / Alto Comando veem o ticket."))
+        "Só você e o RH veem o ticket."))
 
 
-def nome_ticket(tipo, membro):
-    emoji, rotulo = TIPOS_TICKET[tipo]
-    return f"{emoji} {rotulo} - {_apelido(membro)}"[:100]
+def nome_canal_ticket(tipo, membro):
+    id_ = regras.id_do_apelido(_apelido(membro)) or str(membro.id)
+    return f"{tipo}-{id_}"
+
+
+def eh_rh(membro) -> bool:
+    return any(_palavras(r.name)[-1:] == ["rh"] for r in getattr(membro, "roles", []) or [])
 
 
 class TicketModal(discord.ui.Modal, title="Abrir ticket"):
@@ -2061,32 +2065,35 @@ class TicketModal(discord.ui.Modal, title="Abrir ticket"):
 
 async def abrir_ticket(i: discord.Interaction, tipo, assunto):
     await i.response.defer(ephemeral=True)
-    ch = i.channel
-    nome = nome_ticket(tipo, i.user)
-    for t in list(getattr(ch, "threads", None) or []):
-        if t.name == nome and not getattr(t, "archived", False):
-            return await i.followup.send(f"Você já tem um ticket aberto desse tipo: {t.mention}", ephemeral=True)
+    g = i.guild
+    categoria = getattr(i.channel, "category", None)
+    nome = nome_canal_ticket(tipo, i.user)
+    for c in list(getattr(g, "text_channels", None) or []):
+        if c.name == nome:
+            return await i.followup.send(f"Você já tem um ticket aberto desse tipo: {c.mention}", ephemeral=True)
+    rh = achar_cargo(g, "RH")
+    pode = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True,
+                                       attach_files=True, embed_links=True)
+    perms = {g.default_role: discord.PermissionOverwrite(view_channel=False), i.user: pode,
+             g.me: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True,
+                                               manage_channels=True, embed_links=True)}
+    if rh is not None:
+        perms[rh] = pode
     try:
-        t = await ch.create_thread(name=nome, type=discord.ChannelType.private_thread, invitable=False,
-                                   auto_archive_duration=10080)
+        ch = await g.create_text_channel(nome, category=categoria, overwrites=perms, topic=f"tk:{i.user.id}",
+                                         reason=f"Ticket de {tipo} aberto por {i.user}")
     except discord.Forbidden:
-        return await i.followup.send("❌ Não consegui criar o ticket (o bot precisa da permissão **Criar tópicos "
-                                     "privados** neste canal). Avise o RH.", ephemeral=True)
-    await t.add_user(i.user)
-    for m in list(getattr(i.guild, "members", None) or []):
-        if m.id != i.user.id and not getattr(m, "bot", False) and bot.cargo_aprovador(m):
-            try:
-                await t.add_user(m)
-            except Exception:  # noqa  (um membro que falhar não impede o ticket)
-                log.exception("nao consegui adicionar %s ao ticket", m)
+        return await i.followup.send("❌ Não consegui criar o canal do ticket (o bot precisa da permissão "
+                                     "**Gerenciar canais** nesta categoria). Avise o RH.", ephemeral=True)
     emoji, rotulo = TIPOS_TICKET[tipo]
     emb = discord.Embed(title=f"{emoji} Ticket de {rotulo.lower()}", color=COR, description=assunto or "-",
                         timestamp=datetime.now(timezone.utc))
     emb.add_field(name="Aberto por", value=i.user.mention)
     emb.set_footer(text=f"tk:{i.user.id}")
-    await t.send(content=f"{i.user.mention}, o RH / Alto Comando já foi chamado. Pode escrever aqui.",
-                 embed=emb, view=FecharTicketView())
-    await i.followup.send(f"✅ Ticket aberto: {t.mention}", ephemeral=True)
+    chamada = f"{i.user.mention} {rh.mention if rh is not None else ''}".strip()
+    await ch.send(content=f"{chamada}\nO RH já foi avisado. Pode escrever aqui.", embed=emb,
+                  view=FecharTicketView())
+    await i.followup.send(f"✅ Ticket aberto: {ch.mention}", ephemeral=True)
 
 
 class TicketPainelView(BaseView):
@@ -2113,19 +2120,17 @@ class FecharTicketView(BaseView):
 
     @discord.ui.button(label="Fechar ticket", emoji="🔒", style=discord.ButtonStyle.danger, custom_id="tk:fechar")
     async def fechar(self, i: discord.Interaction, _):
-        dono = None
-        emb = (getattr(i.message, "embeds", None) or [None])[0]
-        rodape = getattr(getattr(emb, "footer", None), "text", "") or ""
-        if rodape.startswith("tk:"):
-            dono = int(rodape[3:]) if rodape[3:].isdigit() else None
-        if i.user.id != dono and not await bot.pode_aprovar(i.user, "todas"):
-            return await i.response.send_message("Só quem abriu ou o RH / Alto Comando podem fechar.",
-                                                 ephemeral=True)
-        await i.response.send_message(f"🔒 Ticket fechado por {i.user.mention}.", allowed_mentions=SEM_MENCAO)
+        topo = getattr(i.channel, "topic", "") or ""
+        dono = int(topo[3:]) if topo.startswith("tk:") and topo[3:].isdigit() else None
+        if i.user.id != dono and not eh_rh(i.user):
+            return await i.response.send_message("Só quem abriu ou o RH podem fechar.", ephemeral=True)
+        await i.response.send_message(f"🔒 Ticket fechado por {i.user.mention}. O canal será apagado em 5 segundos.",
+                                      allowed_mentions=SEM_MENCAO)
+        await asyncio.sleep(5)
         try:
-            await i.channel.edit(archived=True, locked=True)
+            await i.channel.delete(reason=f"Ticket fechado por {i.user}")
         except Exception:  # noqa
-            log.exception("nao consegui arquivar o ticket")
+            log.exception("nao consegui apagar o canal do ticket")
 
 
 @bot.tree.command(name="painel_ticket", description="Posta o painel de tickets neste canal (RH / Alto Comando)")
