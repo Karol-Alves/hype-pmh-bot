@@ -192,13 +192,17 @@ def canal_de(chave, guild=None):
             "advertencias": config.CH_ADVERTENCIAS,
             "promocoes": config.CH_PROMOCOES,
             "rebaixamentos": None,
+            "pedidos_promocao": config.CH_PEDIDOS_PROMOCAO,
         }.get(chave)
         achado = canal(ref, guild) if ref is not None else None
         achado = achado or canal(config.NOMES_CANAIS.get(chave), guild)
-        if achado is None and chave == "conferencia":
+        if achado is None and chave in ("conferencia", "pedidos_promocao"):
             return canal_de("aprovacao", guild)
         return achado
-    return canal(config.NOMES_CANAIS.get(chave), guild)
+    achado = canal(config.NOMES_CANAIS.get(chave), guild)
+    if achado is None and chave == "pedidos_promocao":
+        return canal_de("aprovacao", guild)
+    return achado
 
 
 def _palavras(nome):
@@ -1302,7 +1306,7 @@ async def promocao(i: discord.Interaction, pessoa: discord.Member, autorizado_po
     linha, info, nova, erro = await _checar_promocao(id_, i.guild)
     if erro:
         return await i.followup.send(f"❌ {erro}", ephemeral=True)
-    ch = canal_de("aprovacao", i.guild)
+    ch = canal_de("pedidos_promocao", i.guild)
     if ch is None:
         return await i.followup.send("❌ Não achei o canal de aprovações.", ephemeral=True)
     emb = discord.Embed(title="⬆️ Pedido de promoção", color=discord.Color.blurple(),
@@ -1993,7 +1997,7 @@ async def enviar_solicitacao_promocao(i: discord.Interaction):
     faltam = [n for n, c in zip(regras.NOMES_CURSOS[:regras.CURSOS_BASICOS], info["cursos"]) if not c]
     linhas.append("✅ Cursos básicos" if not faltam else "❌ Cursos básicos: faltam " + ", ".join(faltam))
     ok = ok and not faltam
-    ch = canal_de("aprovacao", i.guild)
+    ch = canal_de("pedidos_promocao", i.guild)
     if ch is None:
         return await i.followup.send("❌ Não achei o canal de aprovações. Avise o RH.", ephemeral=True)
     _, _, mentorias, obs = regras.CRITERIOS[patente]
