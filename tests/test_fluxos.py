@@ -1168,3 +1168,22 @@ class TestCanalPedidosPromocao(Base):
         self.g.text_channels = [NS(name="📋・aprovacoes-bot", id=11)]
         with patch.object(main.config, "CH_PEDIDOS_PROMOCAO", None):
             self.assertIs(main.canal_de("pedidos_promocao", self.g), main.canal_de("aprovacao", self.g))
+
+
+class TestCanalLogsTickets(Base):
+    async def test_cria_na_categoria_logs_se_nao_existe(self):
+        self.g.text_channels = []
+        logs_cat = NS(name="📁 | LOGS"); self.g.categories = [NS(name="ATENDIMENTO"), logs_cat]
+        self.g.create_text_channel = AsyncMock()
+        with patch.object(main.config, "CH_TICKETS_LOG", None):
+            await main.garantir_canal_logs_tickets(self.g)
+        args, kw = self.g.create_text_channel.call_args
+        self.assertEqual(args[0], "logs-tickets")
+        self.assertIs(kw["category"], logs_cat)
+
+    async def test_nao_cria_se_ja_existe(self):
+        self.g.text_channels = [NS(name="📜・logs-tickets", id=3)]
+        self.g.create_text_channel = AsyncMock()
+        with patch.object(main.config, "CH_TICKETS_LOG", None):
+            await main.garantir_canal_logs_tickets(self.g)
+        self.g.create_text_channel.assert_not_awaited()

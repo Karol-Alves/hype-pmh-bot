@@ -80,6 +80,8 @@ class HypeBot(discord.Client):
         for g in self.guilds:
             if g.id != config.GUILD_ID:
                 await self._sincronizar(g)
+            else:
+                await garantir_canal_logs_tickets(g)
 
     async def on_guild_join(self, guild):
         await self._sincronizar(guild)
@@ -2123,6 +2125,27 @@ class TicketPainelView(BaseView):
     @discord.ui.button(label="Dúvida", emoji="❓", style=discord.ButtonStyle.secondary, custom_id="tk:duvida")
     async def duvida(self, i: discord.Interaction, _):
         await self._abrir(i, "duvida")
+
+
+async def garantir_canal_logs_tickets(g):
+    """Cria o canal logs-tickets na categoria de Logs se ele ainda não existir (só RH, Alto Comando e o bot veem)."""
+    try:
+        if canal_de("tickets_log", g) is not None:
+            return
+        cat = next((c for c in getattr(g, "categories", []) or [] if "logs" in _palavras(c.name)), None)
+        perms = {g.default_role: discord.PermissionOverwrite(view_channel=False),
+                 g.me: discord.PermissionOverwrite(view_channel=True, send_messages=True, attach_files=True,
+                                                   embed_links=True, read_message_history=True)}
+        for nome_cargo in ("RH", "Alto Comando"):
+            cargo = achar_cargo(g, nome_cargo)
+            if cargo is not None:
+                perms[cargo] = discord.PermissionOverwrite(view_channel=True, read_message_history=True,
+                                                           send_messages=False)
+        await g.create_text_channel(config.NOMES_CANAIS["tickets_log"], category=cat, overwrites=perms,
+                                    reason="Histórico dos tickets fechados (PMH Bot)")
+        log.info("canal logs-tickets criado")
+    except Exception:  # noqa  (sem permissão: o histórico só não é postado)
+        log.exception("nao consegui criar o canal logs-tickets")
 
 
 async def registrar_ticket_fechado(i: discord.Interaction, dono):
