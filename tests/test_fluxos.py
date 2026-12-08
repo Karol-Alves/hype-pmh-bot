@@ -1063,3 +1063,62 @@ class TestApreensaoPorBotao(Base):
         self.assertIsInstance(art, main.ArtigosView)
         self.assertIs(art.foto, foto)
         self.assertEqual(art.extras, [self.admin])
+
+
+class TestTickets(Base):
+    def canal_tickets(self):
+        ch = canal()
+        ch.threads = []
+        self.topico = MagicMock(); self.topico.add_user = AsyncMock(); self.topico.send = AsyncMock()
+        self.topico.mention = "<#99>"
+        ch.create_thread = AsyncMock(return_value=self.topico)
+        return ch
+
+    async def test_painel_so_rh(self):
+        i = inter(self.comum, self.g)
+        await main.painel_ticket(i)
+        self.assertIn("Só o RH", i.response.send_message.call_args.args[0])
+        i = inter(self.admin, self.g); i.channel = canal()
+        async def hist(limit=None):
+            if False:
+                yield None
+        i.channel.history = hist
+        await main.painel_ticket(i)
+        self.assertIsInstance(i.channel.send.call_args.kwargs["view"], main.TicketPainelView)
+
+    async def test_botao_abre_modal(self):
+        i = inter(self.comum, self.g)
+        await main.TicketPainelView().duvida(i, None)
+        self.assertEqual(i.response.send_modal.call_args.args[0].tipo, "duvida")
+
+    async def test_abrir_cria_topico_privado_com_staff(self):
+        i = inter(self.comum, self.g); i.channel = self.canal_tickets()
+        self.g.members = [self.comum, self.admin, membro(902, "3 | Outro Cara", [role("Polícia")])]
+        await main.abrir_ticket(i, "alinhamento", "Quero alinhar minha função")
+        kw = i.channel.create_thread.call_args.kwargs
+        self.assertEqual(kw["type"], main.discord.ChannelType.private_thread)
+        self.assertIn("Alinhamento", kw["name"])
+        adicionados = [c.args[0] for c in self.topico.add_user.call_args_list]
+        self.assertEqual(adicionados, [self.comum, self.admin])
+        emb = self.topico.send.call_args.kwargs["embed"]
+        self.assertEqual(emb.description, "Quero alinhar minha função")
+        self.assertEqual(emb.footer.text, f"tk:{self.comum.id}")
+        self.assertIn("<#99>", i.followup.send.call_args.args[0])
+
+    async def test_nao_abre_dois_iguais(self):
+        i = inter(self.comum, self.g); i.channel = self.canal_tickets()
+        aberto = NS(name=main.nome_ticket("duvida", self.comum), archived=False, mention="<#5>")
+        i.channel.threads = [aberto]
+        await main.abrir_ticket(i, "duvida", "x")
+        self.assertIn("já tem um ticket", i.followup.send.call_args.args[0])
+        i.channel.create_thread.assert_not_awaited()
+
+    async def test_fechar_so_dono_ou_staff(self):
+        msg = NS(embeds=[NS(footer=NS(text=f"tk:{self.comum.id}"))])
+        estranho = membro(950, "9 | Fora Daqui", [role("Polícia")])
+        i = inter(estranho, self.g); i.message = msg
+        await main.FecharTicketView().fechar(i, None)
+        self.assertIn("Só quem abriu", i.response.send_message.call_args.args[0])
+        i = inter(self.comum, self.g); i.message = msg; i.channel.edit = AsyncMock()
+        await main.FecharTicketView().fechar(i, None)
+        i.channel.edit.assert_awaited_with(archived=True, locked=True)

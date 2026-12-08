@@ -29,6 +29,8 @@ def instalar_discord():
         def __init__(self, label, description=None, value=None, default=False):
             self.label, self.description, self.default = label, description, default
             self.value = label if value is None else value
+    class ChannelType:
+        private_thread = 12
     class ButtonStyle:
         primary = success = danger = secondary = 1
     class Color:
@@ -122,7 +124,7 @@ def instalar_discord():
     tasks = types.SimpleNamespace(loop=lambda **k: (lambda f: Loop(f)))
 
     for k, v in dict(Forbidden=Forbidden, NotFound=NotFound, Object=Object, Member=Member, Guild=Guild,
-                     Role=Role, Interaction=Interaction, Attachment=Attachment, SelectOption=SelectOption, ButtonStyle=ButtonStyle,
+                     Role=Role, ChannelType=ChannelType, Interaction=Interaction, Attachment=Attachment, SelectOption=SelectOption, ButtonStyle=ButtonStyle,
                      Color=Color, TextStyle=TextStyle, AllowedMentions=AllowedMentions, Intents=Intents, Embed=Embed,
                      Client=Client, ui=ui, app_commands=app_commands).items():
         setattr(d, k, v)
