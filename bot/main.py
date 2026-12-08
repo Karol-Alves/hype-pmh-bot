@@ -82,6 +82,14 @@ class HypeBot(discord.Client):
     async def on_guild_join(self, guild):
         await self._sincronizar(guild)
 
+    async def on_message(self, m):
+        """Alguém escreveu no canal de apreensões (registro à mão): o painel de como registrar volta para baixo."""
+        if getattr(m.author, "bot", False) or m.guild is None:
+            return
+        ch = canal_de("apreensoes", m.guild)
+        if ch is not None and getattr(m.channel, "id", None) == ch.id:
+            await repostar_texto(m.channel, "apreensao")
+
     # ----- permissoes -----
     async def aprovadores_extra(self, guild=None):
         teste = not eh_principal(guild)
@@ -2118,6 +2126,7 @@ TEXTOS_CANAL = {
         "**2.** Escolha os artigos, marque o advogado e clique em **Continuar**.",
         "**3.** Preencha o boletim. Pena e multa saem calculadas.",
         "⚠️ Redução só com advogado. Só conta no ranking quem for marcado.",
+        "🚫 Registro escrito à mão não entra no ranking: use sempre o `/apreensao`.",
     ]),
     "ausencia": ("📌 Como pedir ausência", [
         "**1.** Clique no botão **🗓️ Pedir ausência** aqui embaixo.",
