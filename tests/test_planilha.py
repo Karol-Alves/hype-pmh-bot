@@ -167,6 +167,8 @@ class TestPlanilha(unittest.TestCase):
         self.assertEqual(p.promover(14, "Cabo"), 14)
         self.assertEqual(ws.g[(14, C_PATENTE)], "︽ | Cabo")
         self.assertEqual(ws.g[(14, C_NOME)], "Fabi Zeta")
+        self.assertIsInstance(ws.g[(14, C_DATA)], int)          # data de atualizacao vira hoje (serial)
+        self.assertGreater(ws.g[(14, C_DATA)], 46000)
 
     def test_promover_muda_de_bloco_e_guarda_tudo(self):
         p, ws, _ = montar()
@@ -179,6 +181,8 @@ class TestPlanilha(unittest.TestCase):
         self.assertIs(ws.g[(12, C_FUNCOES[0])], True)
         self.assertIs(ws.g[(12, C_PUNICAO[0])], True)
         self.assertEqual(ws.g[(12, C_STATUS)], "AUSÊNCIA")
+        self.assertIsInstance(ws.g[(12, C_DATA)], int)          # data de atualizacao vira hoje
+        self.assertGreater(ws.g[(12, C_DATA)], 46000)
         self.assertEqual(p.ids_da_planilha().count("8"), 1)     # nao duplicou
         self.assertEqual(ws.g[(20, C_NOME)], "Iris Iota")       # bloco TOR ficou certo
         self.assertEqual(p.buscar_por_id("9"), 20)
