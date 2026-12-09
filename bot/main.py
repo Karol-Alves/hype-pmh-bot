@@ -1815,6 +1815,8 @@ async def registrar_boletim(i: discord.Interaction, foto, extras, campos):
 
 
 MEDALHAS = ["🥇", "🥈", "🥉"]
+# ordem das unidades no ranking (a mesma da planilha); as outras vêm depois e "Sem unidade" por último
+ORDEM_RANKING = ["RPM", "PEN", "TOR", "GRR", "GAT"]
 
 
 def _so_letras(txt):
@@ -1855,6 +1857,8 @@ async def texto_ranking(inicio, fim, guild=None):
     for r in regs:      # registros antigos com GIP/RH contam na unidade principal da pessoa
         r["unidade"] = unidade_para_ranking(r["unidade"], membros.get(str(r["id"])))
     rk = regras.ranking_por_unidade(regs)
+    rk = dict(sorted(rk.items(), key=lambda kv: (ORDEM_RANKING.index(kv[0]) if kv[0] in ORDEM_RANKING
+                                                  else len(ORDEM_RANKING), kv[0] == "Sem unidade", kv[0])))
     titulo = (f"# 🏆 Ranking de Apreensões\n"
               f"📅 Semana de **{inicio:%d/%m}** a **{(fim - timedelta(days=1)):%d/%m}**\n\n")
     if not rk:

@@ -858,6 +858,16 @@ class TestApreensao(Base):
         self.assertEqual(main.unidade_para_ranking("GIP", None), "Sem unidade")
         self.assertEqual(main.unidade_para_ranking("(C) TOR", rh_rpm), "TOR")   # unidade normal fica
 
+    async def test_ranking_segue_a_ordem_da_planilha(self):
+        self.plan.regs_apreensao = [{"protocolo": str(k), "id": str(k), "nome": f"P{k}", "unidade": u}
+                                    for k, u in enumerate(["GAT", "COTH", "GRR", "TOR", "PEN", "RPM"])]
+        self.g.emojis = []
+        i = inter(self.admin, self.g)
+        await main.ranking_apreensoes(i, None)
+        txt = i.followup.send.call_args.args[0]
+        pos = [txt.index("### " + u) for u in ("RPM", "PEN", "TOR", "GRR", "GAT", "COTH")]
+        self.assertEqual(pos, sorted(pos))
+
     async def test_ranking_sem_emoji_fica_so_o_nome(self):
         self.plan.regs_apreensao = [{"protocolo": "1", "id": "5", "nome": "Edu", "unidade": "TOR"}]
         self.g.emojis = []
