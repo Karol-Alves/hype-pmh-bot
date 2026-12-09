@@ -1796,16 +1796,26 @@ def _so_letras(txt):
     return re.sub(r"[^a-z0-9]", "", str(txt or "").lower())
 
 
+# emoji do servidor de cada unidade (nomes como estão no Discord da PM)
+EMOJI_UNIDADE = {"RPM": "RPM26", "PEN": "PEN26", "TOR": "TOR26", "COTH": "COTH26", "GRR": "GRR26", "GAT": "GAT26",
+                 "GTM": "GTM26", "GIP": "GIP26", "RH": "RH26", "PMH": "PMH26", "Comando-Geral": "CMD",
+                 "Sub. Comando-Geral": "CMD", "Alto Comando": "CMD"}
+
+
 def emoji_unidade(guild, unidade):
-    """Emoji do servidor com o nome da unidade (ex.: :GIP:, :pm_gip:, :brasao_rpm:). Vazio se não achar."""
-    alvo = _so_letras(unidade)
-    if not alvo or guild is None:
+    """Emoji do servidor da unidade (ex.: RPM -> :RPM26:). Se o nome não estiver na lista, procura um emoji
+    chamado só com a sigla, com ou sem números (ex.: :PEN: ou :PEN26:). Vazio se não achar."""
+    if guild is None:
         return ""
-    emojis = list(getattr(guild, "emojis", None) or [])
-    for teste in (lambda n: n == alvo, lambda n: n.endswith(alvo) or n.startswith(alvo)):
-        for e in emojis:
-            if teste(_so_letras(getattr(e, "name", ""))):
-                return str(e) + " "
+    emojis = {str(getattr(e, "name", "")).lower(): e for e in (getattr(guild, "emojis", None) or [])}
+    nome = EMOJI_UNIDADE.get(unidade)
+    if nome and nome.lower() in emojis:
+        return str(emojis[nome.lower()]) + " "
+    alvo = _so_letras(unidade)
+    if alvo:
+        for n in sorted(emojis, key=len):
+            if re.fullmatch(re.escape(alvo) + r"\d*", n):
+                return str(emojis[n]) + " "
     return ""
 
 

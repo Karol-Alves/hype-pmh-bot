@@ -826,15 +826,25 @@ class TestApreensao(Base):
         for p, (id_, n) in enumerate([("1", "Ana")] * 3 + [("2", "Bia")] * 2 + [("3", "Caio"), ("4", "Duda")]):
             regs.append({"protocolo": str(p), "id": id_, "nome": n, "unidade": "(C) GIP" if id_ == "1" else "GIP"})
         self.plan.regs_apreensao = regs
-        self.g.emojis = [_Emoji("RPM", 10), _Emoji("pm_gip", 11)]
+        self.g.emojis = [_Emoji("RPM26_2", 9), _Emoji("RPM26", 10), _Emoji("GIP25", 12), _Emoji("GIP26", 11)]
         i = inter(self.admin, self.g)
         await main.ranking_apreensoes(i, None)
         txt = i.followup.send.call_args.args[0]
-        self.assertIn("### <:pm_gip:11> GIP  ·  **7** apreensões", txt)
+        self.assertIn("### <:GIP26:11> GIP  ·  **7** apreensões", txt)
         self.assertIn("🥇 Ana (1) — **3** apreensões", txt)
         self.assertIn("🥈 Bia (2) — **2** apreensões", txt)
         self.assertIn("🥉 Caio (3) — **1** apreensão", txt)
         self.assertIn("`4º` Duda (4) — **1** apreensão", txt)
+
+    async def test_ranking_usa_o_emoji_certo_da_rpm(self):
+        self.plan.regs_apreensao = [{"protocolo": "1", "id": "5", "nome": "Edu", "unidade": "RPM"},
+                                    {"protocolo": "2", "id": "6", "nome": "Lia", "unidade": "PEN"}]
+        self.g.emojis = [_Emoji("RPM26_2", 9), _Emoji("RPM26", 10), _Emoji("PEN", 13)]
+        i = inter(self.admin, self.g)
+        await main.ranking_apreensoes(i, None)
+        txt = i.followup.send.call_args.args[0]
+        self.assertIn("### <:RPM26:10> RPM", txt)       # nao o RPM26_2
+        self.assertIn("### <:PEN:13> PEN", txt)         # sem emoji na lista: acha pela sigla
 
     async def test_ranking_sem_emoji_fica_so_o_nome(self):
         self.plan.regs_apreensao = [{"protocolo": "1", "id": "5", "nome": "Edu", "unidade": "TOR"}]
