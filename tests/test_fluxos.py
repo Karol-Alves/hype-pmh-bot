@@ -802,6 +802,17 @@ class TestApreensao(Base):
         txt = i.followup.send.call_args.args[0]
         self.assertIn("__RPM__", txt); self.assertIn("__TOR__", txt); self.assertIn("1. Edu (5) - 1", txt)
 
+    async def test_ranking_menciona_quem_esta_no_servidor(self):
+        self.plan.regs_apreensao = [{"protocolo": "1", "id": "5", "nome": "Edu", "unidade": "RPM"},
+                                    {"protocolo": "2", "id": "8", "nome": "Gil", "unidade": "TOR"}]
+        self.g.members[901] = membro(901, "5 | Edu Eps")
+        i = inter(self.admin, self.g)
+        await main.ranking_apreensoes(i, None)
+        txt = i.followup.send.call_args.args[0]
+        self.assertIn("1. <@901> - 1", txt)          # está no servidor: menção
+        self.assertIn("1. Gil (8) - 1", txt)         # não achou no servidor: nome e ID
+        self.assertIs(i.followup.send.call_args.kwargs["allowed_mentions"], main.SEM_MENCAO)  # não notifica
+
 
 class TestPainelPromocao(Base):
     def canal_apreensoes(self, qtd, uid=901):

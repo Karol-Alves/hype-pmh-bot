@@ -1796,9 +1796,12 @@ async def texto_ranking(inicio, fim, guild=None):
     titulo = f"**🏆 Ranking de apreensões** ({inicio:%d/%m} a {(fim - timedelta(days=1)):%d/%m})\n"
     if not rk:
         return titulo + "Nenhuma apreensão registrada pelo `/apreensao` nessa semana."
+    membros = membros_por_id(guild) if guild is not None else {}
     partes = []
     for u, lista in rk.items():
-        linhas = [f"{k}. {n} ({id_}) - {q}" for k, (n, id_, q) in enumerate(lista[:10], 1)]
+        # menção (@apelido) quando a pessoa está no servidor; senão, nome e ID digitados
+        linhas = [f"{k}. {membros[id_].mention} - {q}" if id_ in membros else f"{k}. {n} ({id_}) - {q}"
+                  for k, (n, id_, q) in enumerate(lista[:10], 1)]
         partes.append(f"__{u}__\n" + "\n".join(linhas))
     return (titulo + "\n\n".join(partes))[:1900]
 
