@@ -1283,7 +1283,7 @@ async def aprovador(i: discord.Interaction, acao: app_commands.Choice[str],
 
 
 # =====================================================================
-# /promocao: Comando, RH e Alto Comando usam; promove direto (sem aprovação) quem o Comando indicou. Exige os 4 cursos basicos
+# /promocao: RH e Alto Comando promovem direto; Comando de unidade manda o pedido para o RH aprovar. Exige os 4 cursos basicos
 # =====================================================================
 async def pode_pedir_promocao(membro) -> bool:
     if await bot.pode_aprovar(membro, "promocao"):
@@ -1336,11 +1336,12 @@ async def efetivar_promocao(guild, uid, c, linha, nova, solicitante, aprovador):
     return nova_linha, avisos
 
 
-@bot.tree.command(name="promocao", description="Comando, RH e Alto Comando: promove direto para a próxima patente")
+@bot.tree.command(name="promocao", description="Promove para a próxima patente (Comando de unidade passa pelo RH)")
 @app_commands.describe(pessoa="Quem será promovido", autorizado_por="Quem do Comando indicou a promoção",
                        motivo="Por que a pessoa merece a promoção")
 async def promocao(i: discord.Interaction, pessoa: discord.Member, autorizado_por: discord.Member, motivo: str):
-    if not await pode_pedir_promocao(i.user):
+    direto = await bot.pode_aprovar(i.user, "promocao")          # RH e Alto Comando promovem na hora
+    if not direto and not await pode_pedir_promocao(i.user):     # Comando de unidade manda para o RH aprovar
         return await i.response.send_message("Só o Comando, o RH e o Alto Comando usam o `/promocao`. Para pedir "
                                              "o seu up, use o painel de promoção.", ephemeral=True)
     await i.response.defer(ephemeral=True)
@@ -1351,6 +1352,8 @@ async def promocao(i: discord.Interaction, pessoa: discord.Member, autorizado_po
         linha, info, nova, erro = await _checar_promocao(id_, i.guild)
         if erro:
             return await i.followup.send(f"❌ {erro}", ephemeral=True)
+        if not direto:
+            return await _pedir_promocao_ao_rh(i, pessoa, autorizado_por, motivo, id_, info, nova)
         c = {"ID": id_, "Nome": info["nome"], "Unidade": info["unidade"], "De": info["patente"],
              "Motivo": motivo, "Autorizado por": autorizado_por.mention}
         nova_linha, avisos = await efetivar_promocao(i.guild, pessoa.id, c, linha, nova,
@@ -1362,6 +1365,28 @@ async def promocao(i: discord.Interaction, pessoa: discord.Member, autorizado_po
     if avisos:
         txt += "\n⚠️ " + "\n⚠️ ".join(avisos)
     await i.followup.send(txt, ephemeral=True)
+
+
+async def _pedir_promocao_ao_rh(i, pessoa, autorizado_por, motivo, id_, info, nova):
+    ch = canal_de("pedidos_promocao", i.guild)
+    if ch is None:
+        return await i.followup.send("❌ Não achei o canal de pedidos de promoção.", ephemeral=True)
+    emb = discord.Embed(title="⬆️ Pedido de promoção", color=discord.Color.blurple(),
+                        description="RH / Alto Comando: clique em **Aprovar promoção** ou **Recusar**.",
+                        timestamp=datetime.now(timezone.utc))
+    emb.add_field(name="Pessoa", value=pessoa.mention)
+    emb.add_field(name="Nome", value=info["nome"])
+    emb.add_field(name="ID", value=id_)
+    emb.add_field(name="Unidade", value=info["unidade"])
+    emb.add_field(name="De", value=info["patente"])
+    emb.add_field(name="Para", value=nova)
+    emb.add_field(name="Motivo", value=motivo, inline=False)
+    emb.add_field(name="Solicitante", value=i.user.mention)
+    emb.add_field(name="Autorizado por", value=autorizado_por.mention)
+    emb.set_footer(text=f"promo:{pessoa.id}|sol:{i.user.id}")
+    await ch.send(embed=emb, view=PromocaoView(), allowed_mentions=SEM_MENCAO)
+    await i.followup.send(f"✅ Pedido enviado: {info['nome']} de **{info['patente']}** para **{nova}**. "
+                          "Agora é só aguardar a aprovação do RH.", ephemeral=True)
 
 
 class PromocaoView(BaseView):
@@ -1854,8 +1879,8 @@ AJUDA = [
          "seu tempo de PM e seus cursos e manda o pedido ao RH mostrando o que falta. Vale de Aluno até Cabo."),
     ]),
     ("🎖️ Comandantes", [
-        ("/promocao", "Promove na hora, sem aprovação: sobe uma patente, troca o cargo, grava na planilha e publica "
-         "no #promocoes. Exige os 4 cursos básicos. Comando, RH e Alto Comando podem usar."),
+        ("/promocao", "Sobe alguém uma patente (exige os 4 cursos básicos). Do Comando de unidade, vai para o RH "
+         "aprovar; do RH e do Alto Comando, promove na hora e publica no #promocoes."),
         ("/rebaixar", "Pede o rebaixamento de alguém uma patente abaixo. Vai para o RH / Alto Comando aprovar."),
         ("/curso (instrutores GIP)", "Escolha os cursos que aplicou e abra o painel. Os alunos clicam em "
          "**Participei**; ao clicar em **Finalizar curso**, os cursos são marcados na planilha de todos."),

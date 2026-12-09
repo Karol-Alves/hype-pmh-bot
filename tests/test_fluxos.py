@@ -603,10 +603,18 @@ class TestPromocao(Base):
         await main.promocao(i, membro(5, "5 | Edu Eps"), membro(900), "mérito")
         self.assertIn("Só o Comando", i.response.send_message.call_args.args[0])
         self.assertFalse(any(c[0] == "promover" for c in self.plan.chamadas))
-        for quem in (self.admin, membro(902, "3 | Cmt Gat", [role("Comando - GAT")])):
-            self.plan.chamadas.clear()
-            await main.promocao(inter(quem, self.g), membro(5, "5 | Edu Eps"), membro(900), "mérito")
-            self.assertIn(("promover", 13, "Cabo"), self.plan.chamadas)
+        await main.promocao(inter(self.admin, self.g), membro(5, "5 | Edu Eps"), membro(900), "mérito")
+        self.assertIn(("promover", 13, "Cabo"), self.plan.chamadas)          # Alto Comando: direto
+
+    async def test_comando_de_unidade_vai_para_o_rh(self):
+        cmt = membro(902, "3 | Cmt Gat", [role("Comando - GAT")])
+        i = inter(cmt, self.g)
+        await main.promocao(i, membro(5, "5 | Edu Eps"), membro(900), "mérito")
+        self.assertFalse(any(c[0] == "promover" for c in self.plan.chamadas))
+        emb = self.c_aprov.send.call_args.kwargs["embed"]
+        c = {f.name: f.value for f in emb.fields}
+        self.assertEqual((c["De"], c["Para"]), ("Soldado", "Cabo"))
+        self.assertIn("aprovação do RH", i.followup.send.call_args.args[0])
 
     async def test_rh_promove_direto_sem_aprovacao(self):
         alvo = membro(5, "5 | Edu Eps", [self.g.roles[2]]); self.g.members[5] = alvo
