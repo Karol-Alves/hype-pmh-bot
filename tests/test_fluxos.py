@@ -827,14 +827,17 @@ class TestApreensao(Base):
             regs.append({"protocolo": str(p), "id": id_, "nome": n, "unidade": "(C) GIP" if id_ == "1" else "GIP"})
         self.plan.regs_apreensao = regs
         self.g.emojis = [_Emoji("RPM26_2", 9), _Emoji("RPM26", 10), _Emoji("GIP25", 12), _Emoji("GIP26", 11)]
+        for k, id_ in enumerate("1234", 1):     # todos são da RPM no Discord (GIP é subfunção)
+            self.g.members[900 + k] = NS(**{**vars(membro(900 + k, f"{id_} | X")), "roles": [role("RPM"), role("GIP")]})
         i = inter(self.admin, self.g)
         await main.ranking_apreensoes(i, None)
         txt = i.followup.send.call_args.args[0]
-        self.assertIn("### <:GIP26:11> GIP  ·  **7** apreensões", txt)
-        self.assertIn("🥇 Ana (1) — **3** apreensões", txt)
-        self.assertIn("🥈 Bia (2) — **2** apreensões", txt)
-        self.assertIn("🥉 Caio (3) — **1** apreensão", txt)
-        self.assertIn("`4º` Duda (4) — **1** apreensão", txt)
+        self.assertIn("### <:RPM26:10> RPM  ·  **7** apreensões", txt)   # GIP conta na RPM
+        self.assertNotIn("GIP", txt)
+        self.assertIn("🥇 <@901> — **3** apreensões", txt)
+        self.assertIn("🥈 <@902> — **2** apreensões", txt)
+        self.assertIn("🥉 <@903> — **1** apreensão", txt)
+        self.assertIn("`4º` <@904> — **1** apreensão", txt)
 
     async def test_ranking_usa_o_emoji_certo_da_rpm(self):
         self.plan.regs_apreensao = [{"protocolo": "1", "id": "5", "nome": "Edu", "unidade": "RPM"},
@@ -845,6 +848,15 @@ class TestApreensao(Base):
         txt = i.followup.send.call_args.args[0]
         self.assertIn("### <:RPM26:10> RPM", txt)       # nao o RPM26_2
         self.assertIn("### <:PEN:13> PEN", txt)         # sem emoji na lista: acha pela sigla
+
+    def test_unidade_para_ranking(self):
+        rh_rpm = NS(roles=[role("★ | RH"), role("GIP"), role("Comando RPM"), role("RPM")])
+        penal = NS(roles=[role("RH"), role("PENAL")])
+        self.assertEqual(main.unidade_para_ranking("RH", rh_rpm), "RPM")
+        self.assertEqual(main.unidade_para_ranking("(C) GIP", rh_rpm), "RPM")
+        self.assertEqual(main.unidade_para_ranking("RH", penal), "PEN")
+        self.assertEqual(main.unidade_para_ranking("GIP", None), "Sem unidade")
+        self.assertEqual(main.unidade_para_ranking("(C) TOR", rh_rpm), "TOR")   # unidade normal fica
 
     async def test_ranking_sem_emoji_fica_so_o_nome(self):
         self.plan.regs_apreensao = [{"protocolo": "1", "id": "5", "nome": "Edu", "unidade": "TOR"}]

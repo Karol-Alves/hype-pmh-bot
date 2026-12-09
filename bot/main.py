@@ -217,6 +217,31 @@ def _palavras(nome):
     return re.findall(r"[a-z0-9]+", t)
 
 
+# GIP e RH são subfunções: quem tem uma delas tem também o cargo da unidade principal (ex.: RH + RPM)
+SUBFUNCOES = {"GIP", "RH"}
+UNIDADES_PRINCIPAIS = ["RPM", "TOR", "GRR", "GAT", "PEN", "COTH", "GTM"]
+
+
+def unidade_principal(membro) -> Optional[str]:
+    """Unidade principal pelo cargo do Discord (RPM, TOR, GRR, GAT, PEN/PENAL, COTH, GTM)."""
+    for r in getattr(membro, "roles", None) or []:
+        palavras = _palavras(getattr(r, "name", ""))
+        if not palavras:
+            continue
+        for u in UNIDADES_PRINCIPAIS:
+            if palavras[-1] in [a.lower() for a in regras.CARGOS_UNIDADE.get(u, [u])]:
+                return u
+    return None
+
+
+def unidade_para_ranking(unidade, membro=None):
+    """Unidade que conta no ranking: GIP/RH viram a unidade principal da pessoa."""
+    base = regras.unidade_base(unidade)
+    if base in SUBFUNCOES:
+        return unidade_principal(membro) or "Sem unidade"
+    return base
+
+
 def achar_cargo(guild: discord.Guild, nome: str) -> Optional[discord.Role]:
     """Cargo cujo nome (sem emojis, símbolos, acentos e º/°) termina com `nome`."""
     alvo = _palavras(nome)
@@ -1751,7 +1776,7 @@ async def registrar_boletim(i: discord.Interaction, foto, extras, campos):
             avisos.append(f"{m.mention} não está na planilha e ficou sem crédito.")
             continue
         info = await asyncio.to_thread(plan.ler_linha, linha)
-        oficiais.append((id_, info["nome"], regras.unidade_base(info["unidade"])))
+        oficiais.append((id_, info["nome"], unidade_para_ranking(info["unidade"], m)))
         mencoes.append(f"<@{m.id}>")
     nums = campos["artigos"]
     pena, multa = codigo_penal.calcular(nums)
@@ -1798,7 +1823,7 @@ def _so_letras(txt):
 
 # emoji do servidor de cada unidade (nomes como estão no Discord da PM)
 EMOJI_UNIDADE = {"RPM": "RPM26", "PEN": "PEN26", "TOR": "TOR26", "COTH": "COTH26", "GRR": "GRR26", "GAT": "GAT26",
-                 "GTM": "GTM26", "GIP": "GIP26", "RH": "RH26", "PMH": "PMH26", "Comando-Geral": "CMD",
+                 "GTM": "GTM26", "PMH": "PMH26", "Comando-Geral": "CMD",
                  "Sub. Comando-Geral": "CMD", "Alto Comando": "CMD"}
 
 
@@ -1826,12 +1851,14 @@ def _qtd(q):
 async def texto_ranking(inicio, fim, guild=None):
     regs = await asyncio.to_thread(P(guild).apreensoes_entre, inicio.astimezone(timezone.utc),
                                    fim.astimezone(timezone.utc))
+    membros = membros_por_id(guild) if guild is not None else {}
+    for r in regs:      # registros antigos com GIP/RH contam na unidade principal da pessoa
+        r["unidade"] = unidade_para_ranking(r["unidade"], membros.get(str(r["id"])))
     rk = regras.ranking_por_unidade(regs)
     titulo = (f"# 🏆 Ranking de Apreensões\n"
               f"📅 Semana de **{inicio:%d/%m}** a **{(fim - timedelta(days=1)):%d/%m}**\n\n")
     if not rk:
         return titulo + "Nenhuma apreensão registrada pelo painel nessa semana."
-    membros = membros_por_id(guild) if guild is not None else {}
     partes = []
     for u, lista in rk.items():
         linhas = []
