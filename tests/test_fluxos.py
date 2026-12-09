@@ -80,6 +80,7 @@ class FakePlan:
     def marcar_cursos(self, l, idx): self._r("cursos", l, list(idx))
     def log_curso(self, *a): self._r("log_curso", *a)
     def ordenar_bloco_da_linha(self, l): self._r("ordenar", l)
+    def sem_cursos_basicos(self): return getattr(self, "pend_cursos", [])
 
 
 def role(nome): return NS(name=nome)
@@ -903,6 +904,52 @@ class TestPunicaoECurso(Base):
         self.assertIn(("cursos", 13, [0, 4]), self.plan.chamadas)
         self.assertIn(("ordenar", 13), self.plan.chamadas)
         self.assertIn("1 participante", msg.edit.call_args.kwargs["embed"].fields[0].value)
+
+
+class TestAlertaCursos(Base):
+    def setUp(self):
+        super().setUp()
+        self.plan.pend_cursos = [("5", "Edu Eps", ["A.C"]), ("6", "Fabi Zeta", ["A.B", "P.N"]),
+                                 ("99", "Sumido", ["M.D"])]
+        self.edu, self.fabi = membro(5, "5 | Edu Eps"), membro(6, "6 | Fabi Zeta")
+        self.edu.send, self.fabi.send = AsyncMock(), AsyncMock(side_effect=Exception("DM fechada"))
+        self.g.members = {5: self.edu, 6: self.fabi, 901: self.comum}
+
+    async def rodar(self, quem, confirmar=True, **kw):
+        i = inter(quem, self.g)
+        async def wait(v): v.ok = confirmar
+        with patch.object(main.ConfirmaView, "wait", wait), patch.object(main.asyncio, "sleep", AsyncMock()):
+            await main.alerta_cursos(i, **kw)
+        return i
+
+    async def test_so_rh_e_alto_comando(self):
+        i = await self.rodar(self.comum)
+        self.assertIn("Só o RH", i.response.send_message.call_args.args[0])
+        self.edu.send.assert_not_awaited()
+
+    async def test_avisa_todos_sem_cursos(self):
+        i = await self.rodar(self.admin, prazo="até 15/12")
+        resumo = i.followup.send.call_args.args[0]
+        self.assertIn("**2** pessoa(s)", resumo)
+        self.assertIn("1 sem cursos não foram achadas", resumo)
+        dm = self.edu.send.call_args.args[0]
+        self.assertIn("A.C", dm); self.assertIn("exonerado", dm); self.assertIn("até 15/12", dm)
+        final = i.edit_original_response.call_args.kwargs["content"]
+        self.assertIn("**1** pessoa(s)", final)
+        self.assertIn("DM fechada (1): 6 | Fabi Zeta", final)
+        self.assertIn("99 | Sumido", final)
+
+    async def test_cancelar_nao_envia(self):
+        i = await self.rodar(self.admin, confirmar=False)
+        self.edu.send.assert_not_awaited()
+        self.assertIn("Cancelado", i.edit_original_response.call_args.kwargs["content"])
+
+    async def test_uma_pessoa(self):
+        await self.rodar(self.admin, pessoa=self.edu)
+        self.edu.send.assert_awaited_once()
+        self.fabi.send.assert_not_awaited()
+        i = await self.rodar(self.admin, pessoa=membro(1, "1 | Admin Um"))
+        self.assertIn("já tem os cursos básicos", i.followup.send.call_args.args[0])
 
 
 class TestCargoPatente(Base):

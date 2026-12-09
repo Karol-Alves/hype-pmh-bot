@@ -25,6 +25,7 @@ Digite `/ajuda` no Discord para ver tudo explicado. Resumo:
 | `/curso` | instrutores (cargo GIP), RH, Alto Comando | escolhe os cursos aplicados e abre um painel; os alunos clicam em **Participei**; **Finalizar curso** marca os cursos na planilha de todos (aba `Bot_Cursos` guarda o histórico) |
 | `/exoneracao pessoa motivo tem_bl [duracao]` | RH / Alto Comando | confirma, tira da planilha, expulsa ou bane por um tempo |
 | `/ranking_apreensoes` | RH / Alto Comando | ranking da semana por unidade |
+| `/alerta_cursos [pessoa] [prazo]` | RH / Alto Comando | lê na planilha quem está sem algum dos 4 cursos básicos (A.B, A.C, M.D, P.N), mostra a lista para confirmar e manda no privado de cada um um alerta urgente dizendo quais faltam e que pode ser exonerado; no fim diz quem estava com a DM fechada ou não foi achado no Discord |
 | `/aprovador` | RH / Alto Comando | libera alguém para aprovar pedidos |
 | `/texto-apreensao`, `/texto-registro`, `/texto-ausencia`, `/texto-promocao`, `/texto-curso`, `/texto-advertencia`, `/texto-exoneracao`, `/texto-rebaixamento`, `/texto-aprovacoes` | RH / Alto Comando | posta no canal um aviso curto de como usar aquele canal (apaga o aviso antigo) |
 | botão **Atualizar dados** (no painel de registro) | registrados | troca nome, ID e/ou unidade; vai para o RH aprovar; atualiza planilha (muda de bloco se precisar), apelido e cargo de unidade |
