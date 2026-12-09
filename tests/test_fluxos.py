@@ -592,27 +592,52 @@ class TestAprovador(Base):
 
 
 class TestPromocao(Base):
-    async def test_quem_pode_pedir(self):
+    async def pedir_pelo_painel(self, alvo):
+        alvo.joined_at = main.datetime.now(main.timezone.utc) - main.timedelta(days=60)
+        with patch.object(main, "canal_de", lambda chave, g=None, o=main.canal_de:
+                          self.c_aprov if chave == "pedidos_promocao" else o(chave, g)):
+            await main.SolicitarPromocaoView().solicitar(inter(alvo, self.g), None)
+
+    async def test_quem_pode_usar(self):
         i = inter(self.comum, self.g)
         await main.promocao(i, membro(5, "5 | Edu Eps"), membro(900), "mérito")
-        self.assertIn("Só comandantes", i.response.send_message.call_args.args[0])
+        self.assertIn("Só o Comando", i.response.send_message.call_args.args[0])
+        self.assertFalse(any(c[0] == "promover" for c in self.plan.chamadas))
+        await main.promocao(inter(self.admin, self.g), membro(5, "5 | Edu Eps"), membro(900), "mérito")
+        self.assertIn(("promover", 13, "Cabo"), self.plan.chamadas)          # Alto Comando: direto
+
+    async def test_comando_de_unidade_vai_para_o_rh(self):
         cmt = membro(902, "3 | Cmt Gat", [role("Comando - GAT")])
         i = inter(cmt, self.g)
         await main.promocao(i, membro(5, "5 | Edu Eps"), membro(900), "mérito")
+        self.assertFalse(any(c[0] == "promover" for c in self.plan.chamadas))
         emb = self.c_aprov.send.call_args.kwargs["embed"]
         c = {f.name: f.value for f in emb.fields}
         self.assertEqual((c["De"], c["Para"]), ("Soldado", "Cabo"))
+        self.assertIn("aprovação do RH", i.followup.send.call_args.args[0])
+
+    async def test_rh_promove_direto_sem_aprovacao(self):
+        alvo = membro(5, "5 | Edu Eps", [self.g.roles[2]]); self.g.members[5] = alvo
+        rh = membro(903, "4 | Rh Quatro", [role("🩺 | RH")])
+        i = inter(rh, self.g)
+        await main.promocao(i, alvo, membro(900), "mérito")
+        self.assertIn(("promover", 13, "Cabo"), self.plan.chamadas)
+        self.assertEqual(self.c_aprov.send.await_count, 0)        # nada vai para aprovação
+        self.assertEqual(alvo.add_roles.call_args.args[0].name, "︽ | Cabo")
+        log = [c for c in self.plan.chamadas if c[0] == "log_promo"][0]
+        self.assertEqual(log[-1], "4 | Rh Quatro")
+        self.assertIn("promovido", i.followup.send.call_args.args[0])
 
     async def test_sem_cursos_basicos(self):
         self.plan.linha_info["cursos"] = [True, True, False, True, True, True]
-        i = inter(self.admin, self.g)
+        i = inter(membro(903, "4 | Rh Quatro", [role("RH")]), self.g)
         await main.promocao(i, membro(5, "5 | Edu Eps"), membro(900), "mérito")
         self.assertIn("não possui cursos básicos", i.followup.send.call_args.args[0])
-        self.assertEqual(self.c_aprov.send.await_count, 0)
+        self.assertFalse(any(c[0] == "promover" for c in self.plan.chamadas))
 
     async def test_aprovar_troca_planilha_e_cargo(self):
         alvo = membro(5, "5 | Edu Eps", [self.g.roles[2]]); self.g.members[5] = alvo
-        await main.promocao(inter(self.admin, self.g), alvo, membro(900), "mérito")
+        await self.pedir_pelo_painel(alvo)
         msg = NS(id=900, embeds=[self.c_aprov.send.call_args.kwargs["embed"]], edit=AsyncMock())
         i = inter(self.comum, self.g); i.message = msg
         await main.PromocaoView().aprovar(i, None)
@@ -627,7 +652,7 @@ class TestPromocao(Base):
 
     async def test_planilha_mudou_desde_o_pedido(self):
         alvo = membro(5, "5 | Edu Eps"); self.g.members[5] = alvo
-        await main.promocao(inter(self.admin, self.g), alvo, membro(900), "mérito")
+        await self.pedir_pelo_painel(alvo)
         msg = NS(id=901, embeds=[self.c_aprov.send.call_args.kwargs["embed"]], edit=AsyncMock())
         self.plan.linha_info["patente"] = "Cabo"                    # alguem ja promoveu na mao
         i = inter(self.admin, self.g); i.message = msg

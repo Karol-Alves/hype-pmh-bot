@@ -1283,7 +1283,7 @@ async def aprovador(i: discord.Interaction, acao: app_commands.Choice[str],
 
 
 # =====================================================================
-# /promocao: sobe um degrau da hierarquia, exige os 4 cursos basicos e aprovacao de RH / Alto Comando
+# /promocao: RH e Alto Comando promovem direto; Comando de unidade manda o pedido para o RH aprovar. Exige os 4 cursos basicos
 # =====================================================================
 async def pode_pedir_promocao(membro) -> bool:
     if await bot.pode_aprovar(membro, "promocao"):
@@ -1312,22 +1312,65 @@ async def _checar_promocao(id_, guild=None):
     return linha, info, nova, None
 
 
-@bot.tree.command(name="promocao", description="Pede a promoção de um policial para a próxima patente")
-@app_commands.describe(pessoa="Quem será promovido", autorizado_por="Quem do Comando autorizou a promoção",
+async def efetivar_promocao(guild, uid, c, linha, nova, solicitante, aprovador):
+    """Grava a promoção na planilha, troca o cargo, registra no log e posta no canal de promoções.
+    c: dict com ID, Nome, Unidade, De, Motivo e (opcional) Autorizado por. Devolve (nova_linha, avisos)."""
+    nova_linha = await asyncio.to_thread(P(guild).promover, linha, nova)
+    avisos = []
+    membro = guild.get_member(uid)
+    if membro is None:
+        avisos.append("A pessoa não está no servidor: os cargos não foram trocados.")
+    else:
+        avisos += await trocar_cargo_patente(guild, membro, nova, "Promoção")
+    await asyncio.to_thread(P(guild).log_promocao, c["ID"], c["Nome"], c["Unidade"], c["De"], nova,
+                            c["Motivo"] + (f" (autorizado por {c['Autorizado por']})"
+                                           if c.get("Autorizado por") else ""),
+                            solicitante, aprovador.display_name)
+    ch_promo = canal_de("promocoes", guild)
+    if ch_promo:
+        await ch_promo.send(f"**PROMOÇÃO - {datetime.now(BR):%d/%m/%Y}**\n"
+                            f"{c['De'].upper()} ➜ {nova.upper()}\n{c['ID']} | {c['Nome']} ({c['Unidade']})\n"
+                            f"Autorizado por: {c.get('Autorizado por', '-')} · Aprovado por: {aprovador.mention}",
+                            allowed_mentions=SEM_MENCAO)
+    await avisar_dm(guild, uid, f"🎖️ Parabéns! Você foi promovido(a) a **{nova}**.")
+    return nova_linha, avisos
+
+
+@bot.tree.command(name="promocao", description="Promove para a próxima patente (Comando de unidade passa pelo RH)")
+@app_commands.describe(pessoa="Quem será promovido", autorizado_por="Quem do Comando indicou a promoção",
                        motivo="Por que a pessoa merece a promoção")
 async def promocao(i: discord.Interaction, pessoa: discord.Member, autorizado_por: discord.Member, motivo: str):
-    if not await pode_pedir_promocao(i.user):
-        return await i.response.send_message("Só comandantes, RH e Alto Comando pedem promoção.", ephemeral=True)
+    direto = await bot.pode_aprovar(i.user, "promocao")          # RH e Alto Comando promovem na hora
+    if not direto and not await pode_pedir_promocao(i.user):     # Comando de unidade manda para o RH aprovar
+        return await i.response.send_message("Só o Comando, o RH e o Alto Comando usam o `/promocao`. Para pedir "
+                                             "o seu up, use o painel de promoção.", ephemeral=True)
     await i.response.defer(ephemeral=True)
     id_ = regras.id_do_apelido(_apelido(pessoa))
     if not id_:
         return await i.followup.send("❌ O apelido da pessoa precisa estar no padrão `ID | Nome`.", ephemeral=True)
-    linha, info, nova, erro = await _checar_promocao(id_, i.guild)
-    if erro:
-        return await i.followup.send(f"❌ {erro}", ephemeral=True)
+    try:
+        linha, info, nova, erro = await _checar_promocao(id_, i.guild)
+        if erro:
+            return await i.followup.send(f"❌ {erro}", ephemeral=True)
+        if not direto:
+            return await _pedir_promocao_ao_rh(i, pessoa, autorizado_por, motivo, id_, info, nova)
+        c = {"ID": id_, "Nome": info["nome"], "Unidade": info["unidade"], "De": info["patente"],
+             "Motivo": motivo, "Autorizado por": autorizado_por.mention}
+        nova_linha, avisos = await efetivar_promocao(i.guild, pessoa.id, c, linha, nova,
+                                                     i.user.display_name, i.user)
+    except Exception as e:  # noqa
+        log.exception("promocao")
+        return await i.followup.send(msg_erro(e), ephemeral=True)
+    txt = f"✅ {info['nome']} promovido(a) de **{info['patente']}** para **{nova}** (linha {nova_linha})."
+    if avisos:
+        txt += "\n⚠️ " + "\n⚠️ ".join(avisos)
+    await i.followup.send(txt, ephemeral=True)
+
+
+async def _pedir_promocao_ao_rh(i, pessoa, autorizado_por, motivo, id_, info, nova):
     ch = canal_de("pedidos_promocao", i.guild)
     if ch is None:
-        return await i.followup.send("❌ Não achei o canal de aprovações.", ephemeral=True)
+        return await i.followup.send("❌ Não achei o canal de pedidos de promoção.", ephemeral=True)
     emb = discord.Embed(title="⬆️ Pedido de promoção", color=discord.Color.blurple(),
                         description="RH / Alto Comando: clique em **Aprovar promoção** ou **Recusar**.",
                         timestamp=datetime.now(timezone.utc))
@@ -1343,7 +1386,7 @@ async def promocao(i: discord.Interaction, pessoa: discord.Member, autorizado_po
     emb.set_footer(text=f"promo:{pessoa.id}|sol:{i.user.id}")
     await ch.send(embed=emb, view=PromocaoView(), allowed_mentions=SEM_MENCAO)
     await i.followup.send(f"✅ Pedido enviado: {info['nome']} de **{info['patente']}** para **{nova}**. "
-                          "Agora é só aguardar o RH / Alto Comando.", ephemeral=True)
+                          "Agora é só aguardar a aprovação do RH.", ephemeral=True)
 
 
 class PromocaoView(BaseView):
@@ -1368,32 +1411,16 @@ class PromocaoView(BaseView):
                 return await i.followup.send("❌ A planilha mudou desde o pedido: " +
                                              (erro or f"agora está como {info['patente']}") +
                                              ". Recuse e peça de novo.", ephemeral=True)
-            nova_linha = await asyncio.to_thread(P(i.guild).promover, linha, nova)
-            avisos = []
-            membro = i.guild.get_member(uid)
-            if membro is None:
-                avisos.append("A pessoa não está no servidor: os cargos não foram trocados.")
-            else:
-                avisos += await trocar_cargo_patente(i.guild, membro, nova, "Promoção")
             sol = emb.footer.text.split("sol:")[1] if "sol:" in emb.footer.text else "?"
             sol_m = i.guild.get_member(int(sol)) if sol.isdigit() else None
-            await asyncio.to_thread(P(i.guild).log_promocao, c["ID"], c["Nome"], c["Unidade"], c["De"], nova,
-                                    c["Motivo"] + (f" (autorizado por {c['Autorizado por']})"
-                                                   if c.get("Autorizado por") else ""),
-                                    sol_m.display_name if sol_m else sol, i.user.display_name)
-            ch_promo = canal_de("promocoes", i.guild)
-            if ch_promo:
-                await ch_promo.send(f"**PROMOÇÃO - {datetime.now(BR):%d/%m/%Y}**\n"
-                                    f"{c['De'].upper()} ➜ {nova.upper()}\n{c['ID']} | {c['Nome']} ({c['Unidade']})\n"
-                                    f"Autorizado por: {c.get('Autorizado por', '-')} · Aprovado por: {i.user.mention}",
-                                    allowed_mentions=SEM_MENCAO)
+            nova_linha, avisos = await efetivar_promocao(i.guild, uid, c, linha, nova,
+                                                         sol_m.display_name if sol_m else sol, i.user)
             emb.color = discord.Color.green()
             emb.add_field(name="Resultado", value=f"✅ Aprovado por {i.user.mention} (linha {nova_linha})",
                           inline=False)
             if avisos:
                 emb.add_field(name="Atenção", value="\n".join(avisos), inline=False)
             await i.message.edit(embed=emb, view=None)
-            await avisar_dm(i.guild, uid, f"🎖️ Parabéns! Você foi promovido(a) a **{nova}**.")
         except Exception as e:  # noqa
             log.exception("promocao")
             await i.followup.send(msg_erro(e), ephemeral=True)
@@ -1852,8 +1879,8 @@ AJUDA = [
          "seu tempo de PM e seus cursos e manda o pedido ao RH mostrando o que falta. Vale de Aluno até Cabo."),
     ]),
     ("🎖️ Comandantes", [
-        ("/promocao", "Pede a promoção de alguém para a próxima patente (exige os 4 cursos básicos). Vai para o RH "
-         "aprovar."),
+        ("/promocao", "Sobe alguém uma patente (exige os 4 cursos básicos). Do Comando de unidade, vai para o RH "
+         "aprovar; do RH e do Alto Comando, promove na hora e publica no #promocoes."),
         ("/rebaixar", "Pede o rebaixamento de alguém uma patente abaixo. Vai para o RH / Alto Comando aprovar."),
         ("/curso (instrutores GIP)", "Escolha os cursos que aplicou e abra o painel. Os alunos clicam em "
          "**Participei**; ao clicar em **Finalizar curso**, os cursos são marcados na planilha de todos."),
