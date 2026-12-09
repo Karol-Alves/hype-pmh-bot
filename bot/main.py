@@ -1822,7 +1822,7 @@ def _so_letras(txt):
 
 
 # emoji do servidor de cada unidade (nomes como estão no Discord da PM)
-EMOJI_UNIDADE = {"RPM": "RPM26", "PEN": "PEN26", "TOR": "TOR26", "COTH": "COTH26", "GRR": "GRR26", "GAT": "GAT26",
+EMOJI_UNIDADE = {"RPM": "RPM26", "PEN": "penal_26", "TOR": "TOR26", "COTH": "COTH26", "GRR": "GRR26", "GAT": "GAT26",
                  "GTM": "GTM26", "PMH": "PMH26", "Comando-Geral": "CMD",
                  "Sub. Comando-Geral": "CMD", "Alto Comando": "CMD"}
 

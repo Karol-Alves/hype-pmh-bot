@@ -842,12 +842,12 @@ class TestApreensao(Base):
     async def test_ranking_usa_o_emoji_certo_da_rpm(self):
         self.plan.regs_apreensao = [{"protocolo": "1", "id": "5", "nome": "Edu", "unidade": "RPM"},
                                     {"protocolo": "2", "id": "6", "nome": "Lia", "unidade": "PEN"}]
-        self.g.emojis = [_Emoji("RPM26_2", 9), _Emoji("RPM26", 10), _Emoji("PEN", 13)]
+        self.g.emojis = [_Emoji("RPM26_2", 9), _Emoji("RPM26", 10), _Emoji("penal_26", 13)]
         i = inter(self.admin, self.g)
         await main.ranking_apreensoes(i, None)
         txt = i.followup.send.call_args.args[0]
         self.assertIn("### <:RPM26:10> RPM", txt)       # nao o RPM26_2
-        self.assertIn("### <:PEN:13> PEN", txt)         # sem emoji na lista: acha pela sigla
+        self.assertIn("### <:penal_26:13> PEN", txt)
 
     def test_unidade_para_ranking(self):
         rh_rpm = NS(roles=[role("★ | RH"), role("GIP"), role("Comando RPM"), role("RPM")])
