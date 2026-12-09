@@ -1283,7 +1283,7 @@ async def aprovador(i: discord.Interaction, acao: app_commands.Choice[str],
 
 
 # =====================================================================
-# /promocao: só o RH usa; promove direto (sem aprovação) quem o Comando indicou. Exige os 4 cursos basicos
+# /promocao: Comando, RH e Alto Comando usam; promove direto (sem aprovação) quem o Comando indicou. Exige os 4 cursos basicos
 # =====================================================================
 async def pode_pedir_promocao(membro) -> bool:
     if await bot.pode_aprovar(membro, "promocao"):
@@ -1336,13 +1336,13 @@ async def efetivar_promocao(guild, uid, c, linha, nova, solicitante, aprovador):
     return nova_linha, avisos
 
 
-@bot.tree.command(name="promocao", description="RH: promove direto um indicado para a próxima patente")
+@bot.tree.command(name="promocao", description="Comando, RH e Alto Comando: promove direto para a próxima patente")
 @app_commands.describe(pessoa="Quem será promovido", autorizado_por="Quem do Comando indicou a promoção",
                        motivo="Por que a pessoa merece a promoção")
 async def promocao(i: discord.Interaction, pessoa: discord.Member, autorizado_por: discord.Member, motivo: str):
-    if not eh_rh(i.user):
-        return await i.response.send_message("Só o RH usa o `/promocao`. Para pedir o seu up, use o painel de "
-                                             "promoção.", ephemeral=True)
+    if not await pode_pedir_promocao(i.user):
+        return await i.response.send_message("Só o Comando, o RH e o Alto Comando usam o `/promocao`. Para pedir "
+                                             "o seu up, use o painel de promoção.", ephemeral=True)
     await i.response.defer(ephemeral=True)
     id_ = regras.id_do_apelido(_apelido(pessoa))
     if not id_:
@@ -1854,6 +1854,8 @@ AJUDA = [
          "seu tempo de PM e seus cursos e manda o pedido ao RH mostrando o que falta. Vale de Aluno até Cabo."),
     ]),
     ("🎖️ Comandantes", [
+        ("/promocao", "Promove na hora, sem aprovação: sobe uma patente, troca o cargo, grava na planilha e publica "
+         "no #promocoes. Exige os 4 cursos básicos. Comando, RH e Alto Comando podem usar."),
         ("/rebaixar", "Pede o rebaixamento de alguém uma patente abaixo. Vai para o RH / Alto Comando aprovar."),
         ("/curso (instrutores GIP)", "Escolha os cursos que aplicou e abra o painel. Os alunos clicam em "
          "**Participei**; ao clicar em **Finalizar curso**, os cursos são marcados na planilha de todos."),
@@ -1863,8 +1865,6 @@ AJUDA = [
          "**Recusar** pede o motivo e avisa a pessoa por mensagem privada."),
         ("/advertencia", "Verbal só registra. P1 e P2 marcam na planilha e dão o cargo Punição 1 / 2. P3 abre um "
          "pedido de exoneração."),
-        ("/promocao (só RH)", "Promove na hora quem foi indicado pelo Comando: sobe uma patente, troca o cargo, "
-         "grava na planilha e publica no #promocoes. Exige os 4 cursos básicos."),
         ("/rebaixar (RH e Alto Comando)", "Rebaixa na hora, troca o cargo e publica no #rebaixamento."),
         ("/exoneracao", "Tira da planilha e expulsa (ou bane por um tempo, se tiver BL). Pede confirmação antes."),
         ("/ranking_apreensoes", "Ranking da semana por unidade."),

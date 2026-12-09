@@ -598,12 +598,15 @@ class TestPromocao(Base):
                           self.c_aprov if chave == "pedidos_promocao" else o(chave, g)):
             await main.SolicitarPromocaoView().solicitar(inter(alvo, self.g), None)
 
-    async def test_so_rh_usa(self):
-        for quem in (self.comum, self.admin, membro(902, "3 | Cmt Gat", [role("Comando - GAT")])):
-            i = inter(quem, self.g)
-            await main.promocao(i, membro(5, "5 | Edu Eps"), membro(900), "mérito")
-            self.assertIn("Só o RH", i.response.send_message.call_args.args[0])
+    async def test_quem_pode_usar(self):
+        i = inter(self.comum, self.g)
+        await main.promocao(i, membro(5, "5 | Edu Eps"), membro(900), "mérito")
+        self.assertIn("Só o Comando", i.response.send_message.call_args.args[0])
         self.assertFalse(any(c[0] == "promover" for c in self.plan.chamadas))
+        for quem in (self.admin, membro(902, "3 | Cmt Gat", [role("Comando - GAT")])):
+            self.plan.chamadas.clear()
+            await main.promocao(inter(quem, self.g), membro(5, "5 | Edu Eps"), membro(900), "mérito")
+            self.assertIn(("promover", 13, "Cabo"), self.plan.chamadas)
 
     async def test_rh_promove_direto_sem_aprovacao(self):
         alvo = membro(5, "5 | Edu Eps", [self.g.roles[2]]); self.g.members[5] = alvo
