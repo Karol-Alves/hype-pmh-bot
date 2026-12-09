@@ -1789,21 +1789,50 @@ async def registrar_boletim(i: discord.Interaction, foto, extras, campos):
                           allowed_mentions=SEM_MENCAO)
 
 
+MEDALHAS = ["🥇", "🥈", "🥉"]
+
+
+def _so_letras(txt):
+    return re.sub(r"[^a-z0-9]", "", str(txt or "").lower())
+
+
+def emoji_unidade(guild, unidade):
+    """Emoji do servidor com o nome da unidade (ex.: :GIP:, :pm_gip:, :brasao_rpm:). Vazio se não achar."""
+    alvo = _so_letras(unidade)
+    if not alvo or guild is None:
+        return ""
+    emojis = list(getattr(guild, "emojis", None) or [])
+    for teste in (lambda n: n == alvo, lambda n: n.endswith(alvo) or n.startswith(alvo)):
+        for e in emojis:
+            if teste(_so_letras(getattr(e, "name", ""))):
+                return str(e) + " "
+    return ""
+
+
+def _qtd(q):
+    return f"**{q}** apreensão" if q == 1 else f"**{q}** apreensões"
+
+
 async def texto_ranking(inicio, fim, guild=None):
     regs = await asyncio.to_thread(P(guild).apreensoes_entre, inicio.astimezone(timezone.utc),
                                    fim.astimezone(timezone.utc))
     rk = regras.ranking_por_unidade(regs)
-    titulo = f"**🏆 Ranking de apreensões** ({inicio:%d/%m} a {(fim - timedelta(days=1)):%d/%m})\n"
+    titulo = (f"# 🏆 Ranking de Apreensões\n"
+              f"📅 Semana de **{inicio:%d/%m}** a **{(fim - timedelta(days=1)):%d/%m}**\n\n")
     if not rk:
-        return titulo + "Nenhuma apreensão registrada pelo `/apreensao` nessa semana."
+        return titulo + "Nenhuma apreensão registrada pelo painel nessa semana."
     membros = membros_por_id(guild) if guild is not None else {}
     partes = []
     for u, lista in rk.items():
-        # menção (@apelido) quando a pessoa está no servidor; senão, nome e ID digitados
-        linhas = [f"{k}. {membros[id_].mention} - {q}" if id_ in membros else f"{k}. {n} ({id_}) - {q}"
-                  for k, (n, id_, q) in enumerate(lista[:10], 1)]
-        partes.append(f"__{u}__\n" + "\n".join(linhas))
-    return (titulo + "\n\n".join(partes))[:1900]
+        linhas = []
+        for k, (n, id_, q) in enumerate(lista[:10], 1):
+            pos = MEDALHAS[k - 1] if k <= 3 else f"`{k}º`"
+            # menção (@apelido) quando a pessoa está no servidor; senão, nome e ID digitados
+            quem = membros[id_].mention if id_ in membros else f"{n} ({id_})"
+            linhas.append(f"{pos} {quem} — {_qtd(q)}")
+        total = sum(q for _, _, q in lista)
+        partes.append(f"### {emoji_unidade(guild, u)}{u}  ·  {_qtd(total)}\n" + "\n".join(linhas))
+    return (titulo + "\n\n".join(partes))[:1990]
 
 
 @bot.tree.command(name="ranking_apreensoes", description="Ranking de apreensões da semana por unidade (RH / Alto Comando)")

@@ -92,6 +92,14 @@ def membro(id_=1, nick=None, roles=()):
               roles=list(roles), add_roles=AsyncMock(), remove_roles=AsyncMock(), edit=AsyncMock())
 
 
+class _Emoji:
+    def __init__(self, name, id_):
+        self.name, self.id = name, id_
+
+    def __str__(self):
+        return "<:%s:%d>" % (self.name, self.id)
+
+
 def guild():
     g = MagicMock()
     g.id = 1
@@ -800,7 +808,7 @@ class TestApreensao(Base):
         i = inter(self.admin, self.g)
         await main.ranking_apreensoes(i, None)
         txt = i.followup.send.call_args.args[0]
-        self.assertIn("__RPM__", txt); self.assertIn("__TOR__", txt); self.assertIn("1. Edu (5) - 1", txt)
+        self.assertIn("### RPM", txt); self.assertIn("### TOR", txt); self.assertIn("🥇 Edu (5) — **1** apreensão", txt)
 
     async def test_ranking_menciona_quem_esta_no_servidor(self):
         self.plan.regs_apreensao = [{"protocolo": "1", "id": "5", "nome": "Edu", "unidade": "RPM"},
@@ -809,9 +817,31 @@ class TestApreensao(Base):
         i = inter(self.admin, self.g)
         await main.ranking_apreensoes(i, None)
         txt = i.followup.send.call_args.args[0]
-        self.assertIn("1. <@901> - 1", txt)          # está no servidor: menção
-        self.assertIn("1. Gil (8) - 1", txt)         # não achou no servidor: nome e ID
+        self.assertIn("🥇 <@901> — **1** apreensão", txt)   # está no servidor: menção
+        self.assertIn("🥇 Gil (8) — **1** apreensão", txt)  # não achou no servidor: nome e ID
         self.assertIs(i.followup.send.call_args.kwargs["allowed_mentions"], main.SEM_MENCAO)  # não notifica
+
+    async def test_ranking_emoji_da_unidade_e_medalhas(self):
+        regs = []
+        for p, (id_, n) in enumerate([("1", "Ana")] * 3 + [("2", "Bia")] * 2 + [("3", "Caio"), ("4", "Duda")]):
+            regs.append({"protocolo": str(p), "id": id_, "nome": n, "unidade": "(C) GIP" if id_ == "1" else "GIP"})
+        self.plan.regs_apreensao = regs
+        self.g.emojis = [_Emoji("RPM", 10), _Emoji("pm_gip", 11)]
+        i = inter(self.admin, self.g)
+        await main.ranking_apreensoes(i, None)
+        txt = i.followup.send.call_args.args[0]
+        self.assertIn("### <:pm_gip:11> GIP  ·  **7** apreensões", txt)
+        self.assertIn("🥇 Ana (1) — **3** apreensões", txt)
+        self.assertIn("🥈 Bia (2) — **2** apreensões", txt)
+        self.assertIn("🥉 Caio (3) — **1** apreensão", txt)
+        self.assertIn("`4º` Duda (4) — **1** apreensão", txt)
+
+    async def test_ranking_sem_emoji_fica_so_o_nome(self):
+        self.plan.regs_apreensao = [{"protocolo": "1", "id": "5", "nome": "Edu", "unidade": "TOR"}]
+        self.g.emojis = []
+        i = inter(self.admin, self.g)
+        await main.ranking_apreensoes(i, None)
+        self.assertIn("### TOR  ·  **1** apreensão", i.followup.send.call_args.args[0])
 
 
 class TestPainelPromocao(Base):
