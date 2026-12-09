@@ -43,7 +43,7 @@ class TestCaixasTexto(unittest.TestCase):
         sh.validacoes = {"Q": ("BOOLEAN", ["VERDADEIRO", "FALSO"]), "I": ("ONE_OF_LIST", ["RPM", "TOR", "GRR", "GAT"])}
         nova = p.inserir("50", "Zeca Novo", "Aluno", "GRR")
         for c in range(C_CURSOS[0], C_PUNICAO[1] + 1):
-            if c in (23, 26):     # colunas pretas de separacao
+            if c in (24, 27):     # colunas pretas de separacao
                 continue
             self.assertEqual(ws.g.get((nova, c)), "FALSO", c)
         self.assertEqual(ws.g[(nova, C_UNIDADE)], "GRR")
@@ -148,7 +148,7 @@ class TestPlanilha(unittest.TestCase):
         self.assertEqual(ws.g[(24, C_NOME)], "Zeca Novo")
         self.assertEqual(ws.g[(25, C_NOME)], "Kami Kapa")
         self.assertEqual(ws.g[(25, C_STATUS)], "ATIVO")   # a linha inteira foi junto
-        self.assertNotIn((24, 34), ws.g)                  # coluna auxiliar limpa
+        self.assertNotIn((24, 35), ws.g)                  # coluna auxiliar (AI) limpa
 
     def test_patente_antes_de_cursos(self):
         p, ws, _ = montar()
@@ -322,3 +322,35 @@ class TestPlanilha(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestLayoutCPO(unittest.TestCase):
+    """A coluna CPO (W) entra depois do G.C; o bot funciona com a planilha antes e depois dela."""
+    def tearDown(self):
+        from bot import planilha
+        planilha.usar_layout(True)
+
+    def test_detecta_layout(self):
+        from bot import planilha
+        cab = ["", "", "ID", "", "Nome", "", "Patentes", "", "Unidades", "", "", "", "", "", "", "",
+               "A.B", "A.C", "M.D", "P.N", "APH", "G.C"]
+        self.assertFalse(planilha.layout_tem_cpo(cab))
+        self.assertTrue(planilha.layout_tem_cpo(cab + ["CPO"]))
+        self.assertTrue(planilha.layout_tem_cpo([]))
+
+    def test_layout_antigo_e_novo(self):
+        from bot import planilha
+        planilha.usar_layout(False)
+        self.assertEqual((planilha.C_CURSOS, planilha.C_FUNCOES, planilha.C_PUNICAO, planilha.C_STATUS,
+                          planilha.C_DATA, planilha.COL_AUX), ((17, 22), (24, 25), (27, 28), 30, 32, 34))
+        planilha.usar_layout(True)
+        self.assertEqual((planilha.C_CURSOS, planilha.C_FUNCOES, planilha.C_PUNICAO, planilha.C_STATUS,
+                          planilha.C_DATA, planilha.COL_AUX), ((17, 23), (25, 26), (28, 29), 31, 33, 35))
+
+    def test_nomes_cursos_com_cpo(self):
+        p, ws, sh = montar()
+        for k, n in enumerate(["A.B", "A.C", "M.D", "P.N", "APH", "G.C", "CPO"]):
+            ws.set(5, 17 + k, n)
+        self.assertEqual(p.nomes_cursos()[-1], "CPO")
+        p.marcar_cursos(14, [6])
+        self.assertEqual(ws.g[(14, 23)], True)
