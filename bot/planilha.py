@@ -98,6 +98,20 @@ class Planilha:
     def cursos_basicos_ok(self, linha):
         return all(self.ler_linha(linha)["cursos"][:regras.CURSOS_BASICOS])
 
+    def sem_cursos_basicos(self):
+        """[(id, nome, [cursos básicos que faltam])] de quem está na planilha e não tem os 4 cursos básicos."""
+        nomes = regras.NOMES_CURSOS[:regras.CURSOS_BASICOS]
+        saida = []
+        for r in self._linhas(render="UNFORMATTED_VALUE"):
+            id_, nome = str(r[0]).strip(), str(r[2]).strip()
+            if not id_ or not nome:
+                continue
+            caixas = [_bool(r[C_CURSOS[0] - C_ID + k]) for k in range(regras.CURSOS_BASICOS)]
+            faltam = [n for n, ok in zip(nomes, caixas) if not ok]
+            if faltam:
+                saida.append((id_, nome, faltam))
+        return saida
+
     def nomes_por_id(self):
         return {str(r[0]).strip(): str(r[2]).strip() for r in self._linhas() if str(r[0]).strip()}
 

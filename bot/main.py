@@ -1893,6 +1893,8 @@ AJUDA = [
         ("/rebaixar (RH e Alto Comando)", "Rebaixa na hora, troca o cargo e publica no #rebaixamento."),
         ("/exoneracao", "Tira da planilha e expulsa (ou bane por um tempo, se tiver BL). Pede confirmação antes."),
         ("/ranking_apreensoes", "Ranking da semana por unidade."),
+        ("/alerta_cursos", "Manda no privado de quem está sem os cursos básicos um alerta para fazer urgente "
+         "(todos ou só uma pessoa, com prazo opcional)."),
         ("/aprovador", "Libera alguém sem cargo de RH / Alto Comando para aprovar pedidos."),
         ("/texto-...", "Um para cada canal (apreensao, registro, ausencia, promocao, curso, advertencia, exoneracao, "
          "rebaixamento, aprovacoes): posta um aviso curto explicando como usar o canal; o antigo é apagado."),
@@ -2409,6 +2411,91 @@ async def curso(i: discord.Interaction):
     await i.followup.send("Escolha o curso (ou os cursos) que você aplicou e clique em **Abrir painel do curso**.",
                           view=EscolhaCursoView(i.user.id, nomes), ephemeral=True)
 
+
+
+# =====================================================================
+# /alerta_cursos: manda no privado de quem não tem os cursos básicos um alerta para fazer urgente
+# =====================================================================
+def texto_alerta_cursos(nome, faltam, prazo=None, quem=None):
+    return ("🚨 **ALERTA URGENTE · Polícia Militar Hype**\n\n"
+            f"Olá, **{nome}**! Você ainda **não concluiu os cursos básicos** obrigatórios.\n"
+            f"❌ Falta(m): **{', '.join(faltam)}**\n\n"
+            "Procure um **instrutor da GIP** e faça os cursos **o quanto antes**. "
+            "Quem continuar sem os cursos básicos **pode ser exonerado**."
+            + (f"\n⏰ **Prazo:** {prazo}" if prazo else "")
+            + "\n\nDúvidas? Abra um ticket no Discord da PM."
+            + (f"\n— Enviado por {quem}" if quem else ""))
+
+
+def membros_por_id(guild):
+    """{ID da cidade: membro do Discord}, lido do apelido `ID | Nome`."""
+    saida = {}
+    membros = getattr(guild, "members", None) or []
+    for m in (membros.values() if isinstance(membros, dict) else membros):
+        if getattr(m, "bot", False):
+            continue
+        id_ = regras.id_do_apelido(_apelido(m))
+        if id_:
+            saida[id_] = m
+    return saida
+
+
+@bot.tree.command(name="alerta_cursos",
+                  description="Avisa no privado quem não tem os cursos básicos para fazer urgente (RH / Alto Comando)")
+@app_commands.describe(pessoa="Só uma pessoa (deixe vazio para avisar todos que estão sem os cursos básicos)",
+                       prazo="Opcional: prazo para fazer os cursos, ex.: até 15/12")
+async def alerta_cursos(i: discord.Interaction, pessoa: Optional[discord.Member] = None,
+                        prazo: Optional[str] = None):
+    if not await bot.pode_aprovar(i.user, "todas"):
+        return await i.response.send_message("Só o RH e o Alto Comando mandam o alerta de cursos.", ephemeral=True)
+    await i.response.defer(ephemeral=True)
+    pendentes = await asyncio.to_thread(P(i.guild).sem_cursos_basicos)
+    no_discord = membros_por_id(i.guild)
+    if pessoa is not None:
+        id_ = regras.id_do_apelido(_apelido(pessoa))
+        if not id_:
+            return await i.followup.send("❌ O apelido dessa pessoa não está no padrão `ID | Nome`.", ephemeral=True)
+        pendentes = [p for p in pendentes if p[0] == id_]
+        if not pendentes:
+            return await i.followup.send(f"✅ {pessoa.mention} já tem os cursos básicos (ou não está na planilha).",
+                                         ephemeral=True, allowed_mentions=SEM_MENCAO)
+        no_discord[id_] = pessoa
+    if not pendentes:
+        return await i.followup.send("✅ Todo mundo da planilha já tem os cursos básicos.", ephemeral=True)
+
+    achados = [(no_discord[id_], id_, nome, f) for id_, nome, f in pendentes if id_ in no_discord]
+    fora = [f"{id_} | {nome}" for id_, nome, _ in pendentes if id_ not in no_discord]
+    lista = "\n".join(f"• {m.mention} · falta {', '.join(f)}" for m, _, _, f in achados[:20])
+    if len(achados) > 20:
+        lista += f"\n… e mais {len(achados) - 20}"
+    resumo = (f"**Confirme o alerta de cursos básicos**\n"
+              f"Vai no privado de **{len(achados)}** pessoa(s)" + (f" · prazo: {prazo}" if prazo else "") + ".\n"
+              + (lista + "\n" if lista else "")
+              + (f"⚠️ {len(fora)} sem cursos não foram achadas no Discord pelo apelido." if fora else ""))
+    if not achados:
+        return await i.followup.send(resumo, ephemeral=True, allowed_mentions=SEM_MENCAO)
+    view = ConfirmaView(i.user.id)
+    await i.followup.send(resumo[:1900], view=view, ephemeral=True, allowed_mentions=SEM_MENCAO)
+    await view.wait()
+    if not view.ok:
+        return await i.edit_original_response(content="Cancelado. Ninguém foi avisado.", view=None)
+    await i.edit_original_response(content=f"⏳ Enviando para {len(achados)} pessoa(s)...", view=None)
+
+    enviados, falhas = 0, []
+    for k, (m, id_, nome, faltam) in enumerate(achados):
+        try:
+            await m.send(texto_alerta_cursos(nome, faltam, prazo, i.user.display_name))
+            enviados += 1
+        except Exception:  # noqa  (DM fechada)
+            falhas.append(f"{id_} | {nome}")
+        if k + 1 < len(achados):
+            await asyncio.sleep(1)     # sem estourar o limite de mensagens do Discord
+    final = f"✅ Alerta enviado no privado de **{enviados}** pessoa(s)."
+    if falhas:
+        final += f"\n⚠️ DM fechada ({len(falhas)}): " + ", ".join(falhas)
+    if fora:
+        final += f"\n⚠️ Não achei no Discord ({len(fora)}): " + ", ".join(fora)
+    await i.edit_original_response(content=final[:1900])
 
 
 # =====================================================================

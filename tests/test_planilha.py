@@ -82,6 +82,13 @@ class TestNovoMembroVaiParaOFim(unittest.TestCase):
 
 
 class TestPlanilha(unittest.TestCase):
+    def test_sem_cursos_basicos(self):
+        p, ws, sh = montar()
+        ws.set(13, C_CURSOS[0] + 1, "FALSO")          # Edu sem A.C
+        ws.set(22, C_CURSOS[0], False); ws.set(22, C_CURSOS[0] + 3, "")   # Hugo sem A.B e P.N
+        ws.set(19, C_CURSOS[0] + 4, False)            # Gil sem APH (não é básico): fica de fora
+        self.assertEqual(p.sem_cursos_basicos(), [("5", "Edu Eps", ["A.C"]), ("10", "Hugo Teta", ["A.B", "P.N"])])
+
     def test_buscar(self):
         p, ws, _ = montar()
         self.assertEqual(p.buscar_por_id("5"), 13)
