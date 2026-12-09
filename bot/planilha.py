@@ -1,5 +1,6 @@
 """Acesso a planilha. Todas as funcoes sao sincronas: chame com asyncio.to_thread."""
 import re
+import time
 from datetime import datetime, timedelta, timezone
 
 import gspread
@@ -11,11 +12,13 @@ ESCOPOS = ["https://www.googleapis.com/auth/spreadsheets"]
 PRIMEIRA_LINHA = 7
 # colunas (1-based) da aba Policia (layout de dez/2026, com as colunas pretas de separacao)
 C_ID, C_NOME, C_PATENTE, C_UNIDADE = 3, 5, 7, 9          # C, E, G, I
-C_CURSOS = (17, 22)    # Q:V  (A.B, A.C, M.D, P.N, APH, G.C)
-C_FUNCOES = (24, 25)   # X:Y  (GIP, RH)
-C_PUNICAO = (27, 28)   # AA:AB (P1, P2)
-C_STATUS, C_DATA = 30, 32                                 # AD, AF
-LARGURA = C_DATA - C_ID + 1                               # C..AF
+# layout com o CPO (dez/2026). Sem a coluna CPO na planilha, usar_layout(False) volta tudo uma coluna.
+C_CURSOS = (17, 23)    # Q:W  (A.B, A.C, M.D, P.N, APH, G.C, CPO)
+C_FUNCOES = (25, 26)   # Y:Z  (GIP, RH)
+C_PUNICAO = (28, 29)   # AB:AC (P1, P2)
+C_STATUS, C_DATA = 31, 33                                 # AE, AG
+LARGURA = C_DATA - C_ID + 1                               # C..AG
+COL_AUX = 35                                              # AI (chave temporaria da ordenacao)
 STATUS_ATIVO, STATUS_AUSENCIA = "ATIVO", "AUSÊNCIA"       # textos exatos do menu de status
 BR = timezone(timedelta(hours=-3))
 COR_POLICE_PASS = {"red": 147 / 255, "green": 196 / 255, "blue": 125 / 255}   # verde claro do ID (#93c47d)
@@ -30,6 +33,28 @@ CAB_EXONERACAO = ["Nome", "ID", "Motivo", "Data", "Exonerado por", "BL"]
 
 def _a1(linha, col):
     return gspread.utils.rowcol_to_a1(linha, col)
+
+
+def _letra(col):
+    return re.sub(r"\d", "", _a1(1, col))
+
+
+def usar_layout(com_cpo):
+    """Com a coluna CPO (W) os cursos vao de Q a W e o resto anda uma coluna para a direita."""
+    global C_CURSOS, C_FUNCOES, C_PUNICAO, C_STATUS, C_DATA, LARGURA, COL_AUX
+    d = 0 if com_cpo else -1
+    C_CURSOS = (17, 23 + d)
+    C_FUNCOES = (25 + d, 26 + d)
+    C_PUNICAO = (28 + d, 29 + d)
+    C_STATUS, C_DATA = 31 + d, 33 + d
+    LARGURA = C_DATA - C_ID + 1
+    COL_AUX = 35 + d
+
+
+def layout_tem_cpo(cabecalho):
+    """Cabecalho da linha 5 da aba Policia -> True se a coluna CPO ja existe (ou se nao der para saber)."""
+    nomes = [str(x).strip().upper() for x in (cabecalho or [])]
+    return "CPO" in nomes or "G.C" not in nomes
 
 
 def serial_data(momento):
@@ -59,6 +84,20 @@ class Planilha:
             self.sh.batch_update({"requests": [{"duplicateSheet": {
                 "sourceSheetId": fonte.id, "newSheetName": aba, "insertSheetIndex": 99}}]})
             self.ws = self.sh.worksheet(aba)
+        self.conferir_layout()
+
+    def conferir_layout(self):
+        """Le o cabecalho (linha 5) e ajusta as colunas: funciona antes e depois de a coluna CPO entrar."""
+        try:
+            usar_layout(layout_tem_cpo(self.ws.row_values(5)))
+            self._layout_em = time.monotonic()
+        except Exception:  # noqa  (sem conseguir ler, fica o layout novo)
+            pass
+
+    def _layout_recente(self):
+        """Confere o cabecalho de novo a cada 2 min (pega a coluna CPO entrando com o bot ligado)."""
+        if hasattr(self.ws, "row_values") and time.monotonic() - getattr(self, "_layout_em", 0) > 120:
+            self.conferir_layout()
 
     @property
     def _nome_aba(self):
@@ -66,8 +105,9 @@ class Planilha:
 
     # ---------- leitura ----------
     def _linhas(self, render="FORMATTED_VALUE"):
-        """Linhas C..AF a partir da 7. Indices: 0=ID, 2=Nome, 4=Patente, 6=Unidade."""
-        dados = self.ws.get("C%d:AF400" % PRIMEIRA_LINHA, value_render_option=render)
+        """Linhas C..(Data) a partir da 7. Indices: 0=ID, 2=Nome, 4=Patente, 6=Unidade."""
+        self._layout_recente()
+        dados = self.ws.get("C%d:%s400" % (PRIMEIRA_LINHA, _letra(C_DATA)), value_render_option=render)
         return [list(r) + [""] * (LARGURA - len(r)) for r in dados]
 
     def buscar_por_id(self, id_):
@@ -84,7 +124,8 @@ class Planilha:
         return None
 
     def _linha_crua(self, linha):
-        r = self.ws.get("C%d:AF%d" % (linha, linha), value_render_option="UNFORMATTED_VALUE")
+        self._layout_recente()
+        r = self.ws.get("C%d:%s%d" % (linha, _letra(C_DATA), linha), value_render_option="UNFORMATTED_VALUE")
         r = list(r[0]) if r else []
         return r + [""] * (LARGURA - len(r))
 
@@ -241,7 +282,7 @@ class Planilha:
         valores = self._linha_crua(linha)
         valores[C_PATENTE - C_ID] = txt
         nova, _ = self._abrir_linha(nova_patente, info["unidade"])
-        self.ws.update(range_name="C%d:AF%d" % (nova, nova), values=[valores], value_input_option="RAW")
+        self.ws.update(range_name="C%d:%s%d" % (nova, _letra(C_DATA), nova), values=[valores], value_input_option="RAW")
         self.ws.delete_rows(linha + 1 if nova <= linha else linha)
         return self._ordenar_e_achar(nova if nova <= linha else nova - 1, info["id"])
 
@@ -258,7 +299,7 @@ class Planilha:
         valores = self._linha_crua(linha)
         valores[C_ID - C_ID], valores[C_NOME - C_ID], valores[C_UNIDADE - C_ID] = str(novo_id), novo_nome, txt_unid
         nova, _ = self._abrir_linha(info["patente"], nova_unidade)
-        self.ws.update(range_name="C%d:AF%d" % (nova, nova), values=[valores], value_input_option="RAW")
+        self.ws.update(range_name="C%d:%s%d" % (nova, _letra(C_DATA), nova), values=[valores], value_input_option="RAW")
         self.ws.delete_rows(linha + 1 if nova <= linha else linha)
         return self._ordenar_e_achar(nova if nova <= linha else nova - 1, novo_id)
 
@@ -305,7 +346,7 @@ class Planilha:
 
     def ordenar_bloco_da_linha(self, linha):
         """Reordena o bloco onde a linha esta (a planilha so reordena sozinha em edicao manual).
-        Usa a coluna AH como chave temporaria e o sortRange do Google, que move a linha inteira com formato."""
+        Usa a coluna AI como chave temporaria e o sortRange do Google, que move a linha inteira com formato."""
         for ini, fim in self._blocos().values():
             if ini <= linha <= fim:
                 break
@@ -313,12 +354,12 @@ class Planilha:
             return
         if fim <= ini:
             return
-        dados = self.ws.get("C%d:AF%d" % (ini, fim), value_render_option="UNFORMATTED_VALUE")
+        dados = self.ws.get("C%d:%s%d" % (ini, _letra(C_DATA), fim), value_render_option="UNFORMATTED_VALUE")
         dados = [list(r) + [""] * (LARGURA - len(r)) for r in dados]
         q0 = C_CURSOS[0] - C_ID
         chaves = []
         for r in dados:
-            marcados = sum(1 for v in r[q0:q0 + 6] if _bool(v))
+            marcados = sum(1 for v in r[q0:q0 + C_CURSOS[1] - C_CURSOS[0] + 1] if _bool(v))
             data = self.ws_data_txt(r[C_DATA - C_ID])
             chaves.append(regras.chave_ordem(r[C_PATENTE - C_ID], r[C_UNIDADE - C_ID], marcados, data, r[C_NOME - C_ID]))
         ordem = sorted(range(len(chaves)), key=lambda k: chaves[k])
@@ -327,14 +368,14 @@ class Planilha:
             posicao[k] = pos
         if posicao == list(range(len(posicao))):
             return
-        COL_AUX = 34  # AH
+        aux = _letra(COL_AUX)
         sid = self.ws.id
-        self.ws.update(range_name="AH%d:AH%d" % (ini, fim), values=[[p] for p in posicao], value_input_option="RAW")
+        self.ws.update(range_name="%s%d:%s%d" % (aux, ini, aux, fim), values=[[p] for p in posicao], value_input_option="RAW")
         self.sh.batch_update({"requests": [{"sortRange": {
             "range": {"sheetId": sid, "startRowIndex": ini - 1, "endRowIndex": fim,
                       "startColumnIndex": 1, "endColumnIndex": COL_AUX},
             "sortSpecs": [{"dimensionIndex": COL_AUX - 1, "sortOrder": "ASCENDING"}]}}]})
-        self.ws.batch_clear(["AH%d:AH%d" % (ini, fim)])
+        self.ws.batch_clear(["%s%d:%s%d" % (aux, ini, aux, fim)])
 
     @staticmethod
     def ws_data_txt(v):
@@ -556,14 +597,15 @@ class Planilha:
 
     # ----- cursos (painel /curso) -----
     def nomes_cursos(self):
-        """Nomes das colunas de cursos (cabeçalho da linha 5: A.B, A.C, M.D, P.N, APH, G.C)."""
-        r = self.ws.get("%s5:%s5" % (_a1(5, C_CURSOS[0])[:-1], _a1(5, C_CURSOS[1])[:-1]))
+        """Nomes das colunas de cursos (cabeçalho da linha 5: A.B, A.C, M.D, P.N, APH, G.C, CPO)."""
+        self.conferir_layout()
+        r = self.ws.get("%s5:%s5" % (_letra(C_CURSOS[0]), _letra(C_CURSOS[1])))
         nomes = [str(x).strip() for x in (r[0] if r else [])]
-        padrao = regras.NOMES_CURSOS
+        padrao = regras.NOMES_CURSOS[:C_CURSOS[1] - C_CURSOS[0] + 1]
         return [nomes[k] if k < len(nomes) and nomes[k] else padrao[k] for k in range(len(padrao))]
 
     def marcar_cursos(self, linha, indices):
-        """Marca as caixas dos cursos (indices 0..5) na linha, com o valor que a caixa usa."""
+        """Marca as caixas dos cursos (indices 0..6) na linha, com o valor que a caixa usa."""
         marcado, _ = self.valores_caixa(linha)
         itens = [{"range": _a1(linha, C_CURSOS[0] + k), "values": [[marcado]]} for k in indices]
         if itens:

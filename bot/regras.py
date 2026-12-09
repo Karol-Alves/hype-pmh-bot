@@ -243,7 +243,7 @@ def chave_ordem(patente_txt, unidade, cursos_marcados, data_txt, nome):
 
 
 # ---------------- ficha / requisitos de promocao (texto do Comando RPM) ----------------
-NOMES_CURSOS = ["A.B", "A.C", "M.D", "P.N", "APH", "G.C"]
+NOMES_CURSOS = ["A.B", "A.C", "M.D", "P.N", "APH", "G.C", "CPO"]   # CPO = Curso de Postura Operacional
 REQUISITOS = {
     "Aluno": "**Aluno → Soldado:** 15 apreensões registradas e 1 semana de PM.",
     "Soldado": "**Soldado → Cabo:** 30 apreensões registradas, 2 semanas de PM e 5 mentorias realizadas.",
