@@ -274,24 +274,29 @@ class Planilha:
             "cell": {"userEnteredFormat": {"numberFormat": {"type": "DATE", "pattern": 'dd"/"mm'}}},
             "fields": "userEnteredFormat.numberFormat"}}]})
 
-    def promover(self, linha, nova_patente):
+    def promover(self, linha, nova_patente, atualizar_data=True):
         """Troca a patente. Se a nova patente pertence a outro bloco (ex.: Cabo -> 3o Sargento),
         move a linha inteira para o fim do bloco certo, mantendo cursos, funcoes, punicoes e status.
         Devolve a linha final."""
         info = self.ler_linha(linha)
         txt = self.texto_patente(nova_patente, linha)
-        hoje = serial_data(datetime.now(BR))       # data de atualizacao = dia da troca de patente
+        hoje = serial_data(datetime.now(BR))       # data de atualizacao = dia da promocao (rebaixamento nao mexe)
         if regras.grupo_bloco(info["patente"], info["unidade"]) == regras.grupo_bloco(nova_patente, info["unidade"]):
-            self.ws.batch_update([{"range": _a1(linha, C_PATENTE), "values": [[txt]]},
-                                  {"range": _a1(linha, C_DATA), "values": [[hoje]]}], value_input_option="RAW")
-            self._formatar_data(linha)
+            itens = [{"range": _a1(linha, C_PATENTE), "values": [[txt]]}]
+            if atualizar_data:
+                itens.append({"range": _a1(linha, C_DATA), "values": [[hoje]]})
+            self.ws.batch_update(itens, value_input_option="RAW")
+            if atualizar_data:
+                self._formatar_data(linha)
             return self._ordenar_e_achar(linha, info["id"])
         valores = self._linha_crua(linha)
         valores[C_PATENTE - C_ID] = txt
-        valores[C_DATA - C_ID] = hoje
+        if atualizar_data:
+            valores[C_DATA - C_ID] = hoje
         nova, _ = self._abrir_linha(nova_patente, info["unidade"])
         self.ws.update(range_name="C%d:%s%d" % (nova, _letra(C_DATA), nova), values=[valores], value_input_option="RAW")
-        self._formatar_data(nova)
+        if atualizar_data:
+            self._formatar_data(nova)
         self.ws.delete_rows(linha + 1 if nova <= linha else linha)
         return self._ordenar_e_achar(nova if nova <= linha else nova - 1, info["id"])
 

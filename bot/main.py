@@ -1465,7 +1465,7 @@ async def _checar_rebaixamento(id_, guild):
 async def aplicar_rebaixamento(guild, uid, linha, info, nova, motivo, solicitante, aprovador_membro):
     """Troca a patente na planilha e o cargo no Discord, registra e publica. Devolve (linha_final, avisos)."""
     plan = P(guild)
-    nova_linha = await asyncio.to_thread(plan.promover, linha, nova)   # promover() só troca a patente e move o bloco
+    nova_linha = await asyncio.to_thread(plan.promover, linha, nova, False)   # rebaixamento não muda a data
     avisos = []
     membro = guild.get_member(uid)
     if membro is None:

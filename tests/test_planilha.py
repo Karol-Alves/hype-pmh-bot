@@ -170,6 +170,18 @@ class TestPlanilha(unittest.TestCase):
         self.assertIsInstance(ws.g[(14, C_DATA)], int)          # data de atualizacao vira hoje (serial)
         self.assertGreater(ws.g[(14, C_DATA)], 46000)
 
+    def test_rebaixar_nao_muda_a_data(self):
+        p, ws, _ = montar()
+        antes = ws.g[(14, C_DATA)]
+        p.promover(14, "Cabo", atualizar_data=False)
+        self.assertEqual(ws.g[(14, C_DATA)], antes)
+
+    def test_rebaixar_mudando_de_bloco_nao_muda_a_data(self):
+        p, ws, _ = montar()
+        antes = ws.g[(19, C_DATA)]
+        final = p.promover(19, "3º Sargento", atualizar_data=False)
+        self.assertEqual(ws.g[(final, C_DATA)], antes)
+
     def test_promover_muda_de_bloco_e_guarda_tudo(self):
         p, ws, _ = montar()
         ws.set(19, C_FUNCOES[0], True); ws.set(19, C_PUNICAO[0], True); ws.set(19, C_STATUS, "AUSÊNCIA")
