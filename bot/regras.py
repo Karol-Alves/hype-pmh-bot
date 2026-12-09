@@ -229,7 +229,7 @@ def _data_chave(txt, hoje=None):
 
 
 def chave_ordem(patente_txt, unidade, cursos_marcados, data_txt, nome):
-    """1) comandante (C) / responsavel (R) primeiro  2) patente  3) unidade  4) mais cursos  5) entrou antes  6) nome."""
+    """1) comandante (C) / responsavel (R) primeiro  2) patente  3) unidade  4) mais cursos + GIP/RH  5) entrou antes  6) nome."""
     pat = normalizar_patente(patente_txt)
     i_pat = PATENTES.index(pat) if pat else 99
     base = unidade_base(unidade)

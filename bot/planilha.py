@@ -359,7 +359,9 @@ class Planilha:
         q0 = C_CURSOS[0] - C_ID
         chaves = []
         for r in dados:
-            marcados = sum(1 for v in r[q0:q0 + C_CURSOS[1] - C_CURSOS[0] + 1] if _bool(v))
+            f0 = C_FUNCOES[0] - C_ID
+            marcados = (sum(1 for v in r[q0:q0 + C_CURSOS[1] - C_CURSOS[0] + 1] if _bool(v))   # cursos
+                        + sum(1 for v in r[f0:f0 + 2] if _bool(v)))                          # GIP e RH
             data = self.ws_data_txt(r[C_DATA - C_ID])
             chaves.append(regras.chave_ordem(r[C_PATENTE - C_ID], r[C_UNIDADE - C_ID], marcados, data, r[C_NOME - C_ID]))
         ordem = sorted(range(len(chaves)), key=lambda k: chaves[k])
