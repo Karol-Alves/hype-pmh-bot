@@ -251,11 +251,7 @@ class Planilha:
         # RAW: as caixas recebem o valor do menu delas ("FALSO"). A data vai como DATA de verdade (numero
         # serial com formato dd/mm), igual as outras linhas; como texto ela ficava fora da ordem.
         self.ws.batch_update([{"range": a, "values": [[v]]} for a, v in itens], value_input_option="RAW")
-        self.sh.batch_update({"requests": [{"repeatCell": {
-            "range": {"sheetId": self.ws.id, "startRowIndex": nova - 1, "endRowIndex": nova,
-                      "startColumnIndex": C_DATA - 1, "endColumnIndex": C_DATA},
-            "cell": {"userEnteredFormat": {"numberFormat": {"type": "DATE", "pattern": 'dd"/"mm'}}},
-            "fields": "userEnteredFormat.numberFormat"}}]})
+        self._formatar_data(nova)
         try:
             self.ordenar_bloco_da_linha(nova)
         except Exception:  # noqa  (ordenar e conforto; a linha ja esta no bloco certo)
@@ -270,19 +266,37 @@ class Planilha:
             "cell": {"note": "Police Pass", "userEnteredFormat": {"backgroundColor": COR_POLICE_PASS}},
             "fields": "note,userEnteredFormat.backgroundColor"}}]})
 
-    def promover(self, linha, nova_patente):
+    def _formatar_data(self, linha):
+        """Deixa a celula de data da linha no formato dd/mm (a data vai como numero serial)."""
+        self.sh.batch_update({"requests": [{"repeatCell": {
+            "range": {"sheetId": self.ws.id, "startRowIndex": linha - 1, "endRowIndex": linha,
+                      "startColumnIndex": C_DATA - 1, "endColumnIndex": C_DATA},
+            "cell": {"userEnteredFormat": {"numberFormat": {"type": "DATE", "pattern": 'dd"/"mm'}}},
+            "fields": "userEnteredFormat.numberFormat"}}]})
+
+    def promover(self, linha, nova_patente, atualizar_data=True):
         """Troca a patente. Se a nova patente pertence a outro bloco (ex.: Cabo -> 3o Sargento),
         move a linha inteira para o fim do bloco certo, mantendo cursos, funcoes, punicoes e status.
         Devolve a linha final."""
         info = self.ler_linha(linha)
         txt = self.texto_patente(nova_patente, linha)
+        hoje = serial_data(datetime.now(BR))       # data de atualizacao = dia da promocao (rebaixamento nao mexe)
         if regras.grupo_bloco(info["patente"], info["unidade"]) == regras.grupo_bloco(nova_patente, info["unidade"]):
-            self.ws.update_cell(linha, C_PATENTE, txt)
+            itens = [{"range": _a1(linha, C_PATENTE), "values": [[txt]]}]
+            if atualizar_data:
+                itens.append({"range": _a1(linha, C_DATA), "values": [[hoje]]})
+            self.ws.batch_update(itens, value_input_option="RAW")
+            if atualizar_data:
+                self._formatar_data(linha)
             return self._ordenar_e_achar(linha, info["id"])
         valores = self._linha_crua(linha)
         valores[C_PATENTE - C_ID] = txt
+        if atualizar_data:
+            valores[C_DATA - C_ID] = hoje
         nova, _ = self._abrir_linha(nova_patente, info["unidade"])
         self.ws.update(range_name="C%d:%s%d" % (nova, _letra(C_DATA), nova), values=[valores], value_input_option="RAW")
+        if atualizar_data:
+            self._formatar_data(nova)
         self.ws.delete_rows(linha + 1 if nova <= linha else linha)
         return self._ordenar_e_achar(nova if nova <= linha else nova - 1, info["id"])
 

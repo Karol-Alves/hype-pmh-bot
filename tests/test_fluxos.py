@@ -65,7 +65,8 @@ class FakePlan:
     def pedidos_ausencia_vencidos(self): return getattr(self, "pend_vencidos", [])
     # promocao
     def ler_linha(self, l): return dict(self.linha_info)
-    def promover(self, l, nova): self._r("promover", l, nova); return 21
+    def promover(self, l, nova, atualizar_data=True):
+        self._r("promover", l, nova); self.data_atualizada = atualizar_data; return 21
     def log_promocao(self, *a): self._r("log_promo", *a)
     def log_rebaixamento(self, *a): self._r("log_rebx", *a)
     # aprovadores
