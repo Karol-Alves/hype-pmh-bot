@@ -354,3 +354,21 @@ class TestLayoutCPO(unittest.TestCase):
         self.assertEqual(p.nomes_cursos()[-1], "CPO")
         p.marcar_cursos(14, [6])
         self.assertEqual(ws.g[(14, 23)], True)
+
+
+class TestOrdemContaFuncoes(unittest.TestCase):
+    def test_gip_e_rh_contam_na_ordem(self):
+        p, ws, sh = montar()
+        # RPM 13-14: Edu e Fabi viram Soldados com os mesmos cursos; Fabi é do RH -> sobe
+        ws.set(13, C_PATENTE, "︿ | Soldado ")
+        ws.set(14, C_FUNCOES[1], True)
+        p.ordenar_bloco_da_linha(13)
+        self.assertEqual(ws.g[(13, C_NOME)], "Fabi Zeta")
+        self.assertEqual(ws.g[(14, C_NOME)], "Edu Eps")
+
+    def test_punicao_nao_conta(self):
+        p, ws, sh = montar()
+        ws.set(13, C_PATENTE, "︿ | Soldado ")
+        ws.set(14, C_PUNICAO[0], True)
+        p.ordenar_bloco_da_linha(13)
+        self.assertEqual(ws.g[(13, C_NOME)], "Edu Eps")
