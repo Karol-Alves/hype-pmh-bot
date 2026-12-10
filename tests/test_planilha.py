@@ -89,6 +89,14 @@ class TestPlanilha(unittest.TestCase):
         ws.set(19, C_CURSOS[0] + 4, False)            # Gil sem APH (não é básico): fica de fora
         self.assertEqual(p.sem_cursos_basicos(), [("5", "Edu Eps", ["A.C"]), ("10", "Hugo Teta", ["A.B", "P.N"])])
 
+    def test_sem_cursos_basicos_ignora_ausencia(self):
+        p, ws, sh = montar()
+        ws.set(13, C_CURSOS[0] + 1, "FALSO")          # Edu sem A.C
+        ws.set(22, C_CURSOS[0], False)                # Hugo sem A.B
+        ws.set(22, C_STATUS, "AUSÊNCIA")              # ... mas está de ausência
+        self.assertEqual(p.sem_cursos_basicos(), [("5", "Edu Eps", ["A.C"])])
+        self.assertEqual(p.ids_em_ausencia(), {"10"})
+
     def test_buscar(self):
         p, ws, _ = montar()
         self.assertEqual(p.buscar_por_id("5"), 13)

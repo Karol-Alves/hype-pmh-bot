@@ -82,6 +82,7 @@ class FakePlan:
     def log_curso(self, *a): self._r("log_curso", *a)
     def ordenar_bloco_da_linha(self, l): self._r("ordenar", l)
     def sem_cursos_basicos(self): return getattr(self, "pend_cursos", [])
+    def ids_em_ausencia(self): return getattr(self, "ausentes", set())
 
 
 def role(nome): return NS(name=nome)
@@ -1024,6 +1025,12 @@ class TestAlertaCursos(Base):
         self.fabi.send.assert_not_awaited()
         i = await self.rodar(self.admin, pessoa=membro(1, "1 | Admin Um"))
         self.assertIn("já tem os cursos básicos", i.followup.send.call_args.args[0])
+
+    async def test_uma_pessoa_de_ausencia_nao_recebe(self):
+        self.plan.ausentes = {"5"}
+        i = await self.rodar(self.admin, pessoa=self.edu)
+        self.edu.send.assert_not_awaited()
+        self.assertIn("está de ausência", i.followup.send.call_args.args[0])
 
 
 class TestCargoPatente(Base):

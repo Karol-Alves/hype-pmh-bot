@@ -1961,7 +1961,7 @@ AJUDA = [
         ("/rebaixar (RH e Alto Comando)", "Rebaixa na hora, troca o cargo e publica no #rebaixamento."),
         ("/exoneracao", "Tira da planilha e expulsa (ou bane por um tempo, se tiver BL). Pede confirmação antes."),
         ("/ranking_apreensoes", "Ranking da semana por unidade."),
-        ("/alerta_cursos", "Manda no privado de quem está sem os cursos básicos um alerta para fazer urgente "
+        ("/alerta_cursos", "Manda no privado de quem está sem os cursos básicos (menos quem está de ausência) um alerta para fazer urgente "
          "(todos ou só uma pessoa, com prazo opcional)."),
         ("/aprovador", "Libera alguém sem cargo de RH / Alto Comando para aprovar pedidos."),
         ("/texto-...", "Um para cada canal (apreensao, registro, ausencia, promocao, curso, advertencia, exoneracao, "
@@ -2523,6 +2523,9 @@ async def alerta_cursos(i: discord.Interaction, pessoa: Optional[discord.Member]
         id_ = regras.id_do_apelido(_apelido(pessoa))
         if not id_:
             return await i.followup.send("❌ O apelido dessa pessoa não está no padrão `ID | Nome`.", ephemeral=True)
+        if id_ in await asyncio.to_thread(P(i.guild).ids_em_ausencia):
+            return await i.followup.send(f"🗓️ {pessoa.mention} está de ausência. O alerta não foi enviado.",
+                                         ephemeral=True, allowed_mentions=SEM_MENCAO)
         pendentes = [p for p in pendentes if p[0] == id_]
         if not pendentes:
             return await i.followup.send(f"✅ {pessoa.mention} já tem os cursos básicos (ou não está na planilha).",
@@ -2538,6 +2541,7 @@ async def alerta_cursos(i: discord.Interaction, pessoa: Optional[discord.Member]
         lista += f"\n… e mais {len(achados) - 20}"
     resumo = (f"**Confirme o alerta de cursos básicos**\n"
               f"Vai no privado de **{len(achados)}** pessoa(s)" + (f" · prazo: {prazo}" if prazo else "") + ".\n"
+              "🗓️ Quem está de ausência fica de fora.\n"
               + (lista + "\n" if lista else "")
               + (f"⚠️ {len(fora)} sem cursos não foram achadas no Discord pelo apelido." if fora else ""))
     if not achados:

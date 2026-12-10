@@ -62,6 +62,12 @@ def serial_data(momento):
     return (momento.date() - datetime(1899, 12, 30).date()).days
 
 
+def _em_ausencia(r):
+    """A linha crua (a partir do ID) está com status AUSÊNCIA?"""
+    k = C_STATUS - C_ID
+    return len(r) > k and str(r[k]).strip().upper() == STATUS_AUSENCIA
+
+
 def _bool(v):
     return v is True or str(v).strip().upper() in ("TRUE", "VERDADEIRO", "1")
 
@@ -140,18 +146,23 @@ class Planilha:
         return all(self.ler_linha(linha)["cursos"][:regras.CURSOS_BASICOS])
 
     def sem_cursos_basicos(self):
-        """[(id, nome, [cursos básicos que faltam])] de quem está na planilha e não tem os 4 cursos básicos."""
+        """[(id, nome, [cursos básicos que faltam])] de quem está na planilha e não tem os 4 cursos básicos.
+        Quem está de AUSÊNCIA fica de fora (não recebe o alerta enquanto está ausente)."""
         nomes = regras.NOMES_CURSOS[:regras.CURSOS_BASICOS]
         saida = []
         for r in self._linhas(render="UNFORMATTED_VALUE"):
             id_, nome = str(r[0]).strip(), str(r[2]).strip()
-            if not id_ or not nome:
+            if not id_ or not nome or _em_ausencia(r):
                 continue
             caixas = [_bool(r[C_CURSOS[0] - C_ID + k]) for k in range(regras.CURSOS_BASICOS)]
             faltam = [n for n, ok in zip(nomes, caixas) if not ok]
             if faltam:
                 saida.append((id_, nome, faltam))
         return saida
+
+    def ids_em_ausencia(self):
+        """IDs de quem está com o status AUSÊNCIA na planilha."""
+        return {str(r[0]).strip() for r in self._linhas() if str(r[0]).strip() and _em_ausencia(r)}
 
     def nomes_por_id(self):
         return {str(r[0]).strip(): str(r[2]).strip() for r in self._linhas() if str(r[0]).strip()}
