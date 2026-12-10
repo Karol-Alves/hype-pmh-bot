@@ -784,11 +784,11 @@ class TestApreensao(Base):
         self.assertIn("0 a 100", i.response.send_message.call_args.args[0])
         ch.send.assert_not_called()
         i = inter(self.comum, self.g)
-        await modal("20%", "réu primário").on_submit(i)            # sem advogado: registra, mas avisa
+        await modal("20%", "réu primário").on_submit(i)            # sem advogado: redução vale normal
         txt = ch.send.call_args.args[0]
         self.assertIn("**ADVOGADO:** Não", txt)
-        self.assertIn("⚠️ Redução aplicada sem advogado.", txt)
-        self.assertIn("só vale com advogado", i.followup.send.call_args.args[0])
+        self.assertIn("**REDUÇÃO:** 20% (réu primário)", txt)
+        self.assertNotIn("advogado", i.followup.send.call_args.args[0])
         m = modal("20", "réu primário"); m.advogado = True
         i = inter(self.comum, self.g)
         await m.on_submit(i)

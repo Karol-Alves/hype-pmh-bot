@@ -1609,7 +1609,7 @@ class ApreensaoModal(discord.ui.Modal, title="Boletim de apreensão"):
     id_infrator = discord.ui.TextInput(label="ID do infrator", placeholder="Ex.: 6700", max_length=12)
     descricao = discord.ui.TextInput(label="Descrição", style=discord.TextStyle.paragraph, max_length=500,
                                      placeholder="O que aconteceu na abordagem / apreensão")
-    reducao = discord.ui.TextInput(label="Redução (%) - só com advogado", required=False,
+    reducao = discord.ui.TextInput(label="Redução (%)", required=False,
                                    placeholder="Ex.: 20", max_length=5)
     motivo_reducao = discord.ui.TextInput(label="Motivo da redução", required=False, max_length=150,
                                           placeholder="Ex.: réu primário, colaborou")
@@ -1664,8 +1664,7 @@ class ArtigosView(BaseView):
 
     def texto(self):
         return ("**Escolha os artigos** nos menus abaixo (pode marcar vários em cada um), marque se o infrator "
-                "tem **advogado** e clique em **Continuar**.\n"
-                "⚠️ Redução de pena só com advogado.\n\n"
+                "tem **advogado** e clique em **Continuar**.\n\n"
                 f"**Advogado:** {'Sim' if self.advogado else 'Não'}\n" + resumo_artigos(self.artigos()))
 
     def _escolher(self, k, sel):
@@ -1785,10 +1784,6 @@ async def registrar_boletim(i: discord.Interaction, foto, extras, campos):
               f"**OFICIAIS ENVOLVIDOS:** {' '.join(mencoes)}\n")
     fim = f"\n**DESCRIÇÃO:** {campos['descricao']}\n**ADVOGADO:** {'Sim' if campos.get('advogado') else 'Não'}\n\n"
     porcento = campos.get("reducao") or 0
-    sem_adv = bool(porcento) and not campos.get("advogado")
-    if sem_adv:
-        avisos.append("Redução de pena só vale com advogado, e você marcou que o infrator **não tem advogado**.")
-        fim += "⚠️ Redução aplicada sem advogado.\n"
     if porcento:
         pena_f, multa_f = codigo_penal.aplicar_reducao(pena, multa, porcento)
         fim += (f"**REDUÇÃO:** {porcento}% ({campos.get('motivo_reducao') or 'sem motivo'})\n"
@@ -2579,7 +2574,7 @@ TEXTOS_CANAL = {
         "**1.** Clique em **📸 Registrar apreensão** aqui embaixo e anexe o print.",
         "**2.** Marque quem participou, escolha os artigos e o advogado e clique em **Continuar**.",
         "**3.** Preencha o boletim. Pena e multa saem calculadas.",
-        "⚠️ Redução só com advogado. Só conta no ranking quem for marcado.",
+        "⚠️ Só conta no ranking quem for marcado.",
     ]),
     "ausencia": ("📌 Como pedir ausência", [
         "**1.** Clique no botão **🗓️ Pedir ausência** aqui embaixo.",
