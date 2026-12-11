@@ -561,6 +561,173 @@ async def _atualizar_discord(guild, uid, id_, nome, unid_velha, unid_nova):
     return avisos
 
 
+# =====================================================================
+# /atualizar_dados: Comando, RH e Alto Comando atualizam os dados de outros policiais na hora
+# (ex.: transferir vários de TOR para PENAL de uma vez, ou corrigir nome / ID de alguém)
+# =====================================================================
+MANTER = "Manter a unidade"
+
+
+@bot.tree.command(name="atualizar_dados", description="Atualiza unidade, nome ou ID de policiais (Comando / RH / Alto Comando)")
+async def atualizar_dados(i: discord.Interaction):
+    if not await pode_pedir_promocao(i.user):
+        return await i.response.send_message("Só o Comando, o RH e o Alto Comando usam o `/atualizar_dados`. "
+                                             "Para mudar os seus dados, use o botão **Atualizar dados** do "
+                                             "canal de registro.", ephemeral=True)
+    await i.response.send_message(
+        "**1.** Marque os policiais (até 25).\n"
+        "**2.** Escolha a **nova unidade** (para trocar só nome/ID, deixe *Manter a unidade* e marque 1 pessoa).\n"
+        "**3.** Clique em **Continuar**.", view=AtualizarOutrosView(i.user.id), ephemeral=True)
+
+
+class AtualizarOutrosView(BaseView):
+    def __init__(self, user_id):
+        super().__init__(timeout=900)
+        self.user_id, self.pessoas, self.unidade = user_id, [], None
+        sel = discord.ui.UserSelect(placeholder="Policiais", min_values=1, max_values=25, row=0)
+        sel.callback = self._pessoas(sel)
+        self.add_item(sel)
+        un = discord.ui.Select(placeholder="Nova unidade", row=1, options=[discord.SelectOption(label=MANTER)] + [
+            discord.SelectOption(label=u) for u in regras.UNIDADES_REGISTRO])
+        un.callback = self._unidade
+        self.add_item(un)
+
+    def _pessoas(self, sel):
+        async def cb(i: discord.Interaction):
+            self.pessoas = list(sel.values)
+            await i.response.defer()
+        return cb
+
+    async def _unidade(self, i: discord.Interaction):
+        v = i.data["values"][0]
+        self.unidade = None if v == MANTER else v
+        await i.response.defer()
+
+    @discord.ui.button(label="Continuar", emoji="➡️", style=discord.ButtonStyle.success, row=2)
+    async def continuar(self, i: discord.Interaction, _):
+        if not self.pessoas:
+            return await i.response.send_message("❌ Marque pelo menos um policial.", ephemeral=True)
+        if len(self.pessoas) == 1:
+            p = self.pessoas[0]
+            id_ = regras.id_do_apelido(_apelido(p))
+            linha = await asyncio.to_thread(P(i.guild).buscar_por_id, id_) if id_ else None
+            if not linha:
+                return await i.response.send_message(
+                    f"❌ Não achei {p.mention} na planilha (o apelido precisa ser `ID | Nome`).", ephemeral=True)
+            info = await asyncio.to_thread(P(i.guild).ler_linha, linha)
+            return await i.response.send_modal(AtualizarUmModal(p, info, self.unidade))
+        if not self.unidade:
+            return await i.response.send_message("❌ Com mais de uma pessoa, escolha a **nova unidade**. "
+                                                 "Nome e ID se trocam uma pessoa por vez.", ephemeral=True)
+        await i.response.send_modal(AutorizadoModal(self.pessoas, self.unidade))
+
+
+class AtualizarUmModal(discord.ui.Modal, title="Atualizar dados do policial"):
+    nome = discord.ui.TextInput(label="Nome e sobrenome (igual ao da cidade)", max_length=40)
+    id_novo = discord.ui.TextInput(label="ID (só números)", max_length=7)
+    autorizado = discord.ui.TextInput(label="Autorizado por", max_length=60,
+                                      placeholder="Quem autorizou (ex.: 503 | Shelby e 507 | Zé Pilintra)")
+
+    def __init__(self, pessoa, info, unidade):
+        super().__init__()
+        self.pessoa, self.info, self.unidade = pessoa, info, unidade
+        self.nome.default, self.id_novo.default = info["nome"], info["id"]
+
+    async def on_submit(self, i: discord.Interaction):
+        nome = " ".join(self.nome.value.split()).replace("|", "")
+        id_ = re.sub(r"\D", "", self.id_novo.value or "")
+        if not id_ or len(nome.split()) < 2:
+            return await i.response.send_message("❌ Coloque **nome e sobrenome** e o **ID só com números**.",
+                                                 ephemeral=True)
+        await i.response.defer(ephemeral=True)
+        await aplicar_atualizacoes(i, [self.pessoa], self.unidade, self.autorizado.value, {self.pessoa.id: (nome, id_)})
+
+
+class AutorizadoModal(discord.ui.Modal, title="Atualizar dados"):
+    autorizado = discord.ui.TextInput(label="Autorizado por", max_length=60,
+                                      placeholder="Quem autorizou (ex.: 503 | Shelby e 507 | Zé Pilintra)")
+
+    def __init__(self, pessoas, unidade):
+        super().__init__()
+        self.pessoas, self.unidade = pessoas, unidade
+
+    async def on_submit(self, i: discord.Interaction):
+        await i.response.defer(ephemeral=True)
+        await aplicar_atualizacoes(i, self.pessoas, self.unidade, self.autorizado.value)
+
+
+async def aplicar_atualizacoes(i, pessoas, unidade, autorizado, edicoes=None):
+    """Aplica na hora: planilha (muda de bloco se precisar), apelido, cargo de unidade e histórico.
+    Publica um resumo no canal de registro e avisa cada pessoa no privado."""
+    autorizado = " ".join((autorizado or "").split())
+    if not autorizado:
+        return await i.followup.send("❌ Diga **quem autorizou** a mudança.", ephemeral=True)
+    plan, feitos, erros, avisos = P(i.guild), [], [], []
+    for p in pessoas:
+        try:
+            id_velho = regras.id_do_apelido(_apelido(p))
+            linha = await asyncio.to_thread(plan.buscar_por_id, id_velho) if id_velho else None
+            if not linha:
+                erros.append(f"{p.mention}: não achei na planilha (apelido precisa ser `ID | Nome`).")
+                continue
+            info = await asyncio.to_thread(plan.ler_linha, linha)
+            u = info["unidade"].strip().upper()
+            unid_velha = UNIDADE_REGISTRO_DE.get(u, u)
+            unid_nova = unidade or unid_velha
+            nome, id_novo = (edicoes or {}).get(p.id, (info["nome"], info["id"]))
+            if (nome, id_novo, unid_nova) == (info["nome"], info["id"], unid_velha):
+                erros.append(f"{p.mention}: nada mudou.")
+                continue
+            if id_novo != info["id"] and await asyncio.to_thread(plan.buscar_por_id, id_novo):
+                erros.append(f"{p.mention}: o ID **{id_novo}** já é de outra pessoa na planilha.")
+                continue
+            await asyncio.to_thread(plan.atualizar_cadastro, linha, id_novo, nome,
+                                    regras.UNIDADE_PLANILHA.get(unid_nova, unid_nova))
+            avisos += [f"{p.mention}: {a}" for a in await _atualizar_discord(i.guild, p.id, id_novo, nome,
+                                                                             unid_velha, unid_nova)]
+            if id_novo != info["id"]:
+                try:
+                    await asyncio.to_thread(plan.trocar_id_historico, info["id"], id_novo, nome)
+                except Exception:  # noqa
+                    log.exception("trocar id no historico")
+                    avisos.append(f"{p.mention}: troque o ID {info['id']} → {id_novo} à mão nas abas Bot_.")
+
+            def mud(a, b):
+                return b if a == b else f"~~{a}~~ → **{b}**"
+            feitos.append(f"{p.mention} · ID {mud(info['id'], id_novo)} · {mud(info['nome'], nome)} · "
+                          f"{info['patente']} · {mud(unid_velha, unid_nova)}")
+            await avisar_dm(i.guild, p.id, "✏️ Seus dados na Polícia Militar Hype foram **atualizados**: "
+                                           f"{regras.apelido(id_novo, nome)} ({unid_nova}).")
+        except Exception as e:  # noqa
+            log.exception("atualizar dados de outro")
+            erros.append(f"{p.mention}: {msg_erro(e)}")
+    if feitos:
+        await publicar_atualizacao(i, feitos, autorizado)
+    txt = (f"✅ {len(feitos)} atualizado(s).\n" + "\n".join(feitos)) if feitos else "Nenhuma mudança feita."
+    if erros:
+        txt += "\n\n❌ " + "\n❌ ".join(erros)
+    if avisos:
+        txt += "\n\n⚠️ " + "\n⚠️ ".join(avisos)
+    await i.followup.send(txt[:1990], ephemeral=True, allowed_mentions=SEM_MENCAO)
+
+
+async def publicar_atualizacao(i, feitos, autorizado):
+    """Posta o resumo no #registro (no lugar da mensagem manual) e traz o painel de volta para baixo."""
+    try:
+        ch = canal_de("registro", i.guild)
+        if ch is None:
+            return log.warning("canal de registro nao encontrado")
+        emb = discord.Embed(title="✏️ Atualização de dados", color=discord.Color.orange(),
+                            description="\n".join(feitos)[:4000], timestamp=datetime.now(timezone.utc))
+        emb.add_field(name="Autorizado por", value=autorizado, inline=False)
+        emb.set_footer(text=f"Feito por {i.user.display_name}")
+        await ch.send(embed=emb, allowed_mentions=SEM_MENCAO)
+        if await apagar_paineis_antigos(ch):
+            await ch.send(embed=embed_painel(), view=RegistroView())
+    except Exception:  # noqa
+        log.exception("nao consegui publicar a atualizacao")
+
+
 class RegistroModal(discord.ui.Modal, title="Registro na Polícia Militar Hype"):
     nome = discord.ui.TextInput(label="Nome e sobrenome do personagem",
                                 placeholder="Igual ao da cidade, ex.: Lucas Alves", max_length=40)
@@ -1950,6 +2117,8 @@ AJUDA = [
         ("/promocao", "Sobe alguém uma patente (exige os 4 cursos básicos). Do Comando de unidade, vai para o RH "
          "aprovar; do RH e do Alto Comando, promove na hora e publica no #promocoes."),
         ("/rebaixar", "Pede o rebaixamento de alguém uma patente abaixo. Vai para o RH / Alto Comando aprovar."),
+        ("/atualizar_dados", "Troca a unidade de vários policiais de uma vez (ex.: TOR → PENAL) ou o nome / ID de "
+         "um. Vale na hora: planilha, apelido e cargo de unidade; o resumo sai no canal de registro."),
         ("/curso (instrutores GIP)", "Escolha os cursos que aplicou e abra o painel. Os alunos clicam em "
          "**Participei**; ao clicar em **Finalizar curso**, os cursos são marcados na planilha de todos."),
     ]),
