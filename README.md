@@ -29,6 +29,7 @@ Digite `/ajuda` no Discord para ver tudo explicado. Resumo:
 | `/aprovador` | RH / Alto Comando | libera alguém para aprovar pedidos |
 | `/texto-apreensao`, `/texto-registro`, `/texto-ausencia`, `/texto-promocao`, `/texto-curso`, `/texto-advertencia`, `/texto-exoneracao`, `/texto-rebaixamento`, `/texto-aprovacoes` | RH / Alto Comando | posta no canal um aviso curto de como usar aquele canal (apaga o aviso antigo) |
 | botão **Atualizar dados** (no painel de registro) | registrados | troca nome, ID e/ou unidade; vai para o RH aprovar; atualiza planilha (muda de bloco se precisar), apelido e cargo de unidade |
+| `/atualizar_dados` | Comando, RH e Alto Comando | troca a unidade de vários policiais de uma vez (ex.: TOR → PENAL) ou nome/ID de um; vale na hora (planilha, apelido, cargo de unidade, histórico), posta o resumo no #registro e avisa cada um no privado |
 | `/painel_registro` | RH / Alto Comando | posta o botão de registro |
 | `/configurar_teste` | admin do servidor de teste | cria os cargos e canais que faltam no servidor de teste |
 

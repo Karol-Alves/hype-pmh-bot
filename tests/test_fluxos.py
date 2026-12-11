@@ -1354,3 +1354,57 @@ class TestCanalLogsTickets(Base):
         with patch.object(main.config, "CH_TICKETS_LOG", None):
             await main.garantir_canal_logs_tickets(self.g)
         self.g.create_text_channel.assert_not_awaited()
+
+
+class TestAtualizarOutros(Base):
+    def setUp(self):
+        super().setUp()
+        self.plan.ids = {"5": 13, "6": 14}
+        self.plan.linha_info["unidade"] = "TOR"
+        self.g.roles += [role("PENAL"), role("PEN")]
+        self.a = membro(5, "5 | Edu Eps", [role("TOR")]); self.b = membro(6, "6 | Ana Bia", [role("TOR")])
+        self.g.members.update({5: self.a, 6: self.b})
+        self.cmt = membro(902, "3 | Cmt Tor", [role("Comando - TOR")])
+
+    async def test_comum_nao_usa(self):
+        i = inter(self.comum, self.g)
+        await main.atualizar_dados(i)
+        self.assertIn("Só o Comando", i.response.send_message.call_args.args[0])
+
+    async def test_comando_transfere_varios_para_penal(self):
+        i = inter(self.cmt, self.g)
+        await main.atualizar_dados(i)
+        view = i.response.send_message.call_args.kwargs["view"]
+        view.pessoas = [self.a, self.b]
+        i = inter(self.cmt, self.g)
+        await view.continuar(i, None)                       # sem unidade com 2 pessoas: barra
+        self.assertIn("nova unidade", i.response.send_message.call_args.args[0])
+        view.unidade = "PENAL"
+        i = inter(self.cmt, self.g)
+        await view.continuar(i, None)
+        modal = i.response.send_modal.call_args.args[0]
+        modal.autorizado = NS(value="503 | Shelby e 507 | Zé")
+        i = inter(self.cmt, self.g)
+        with patch.object(main, "publicar_atualizacao", AsyncMock()) as pub:
+            await modal.on_submit(i)
+        self.assertIn(("atualizar", 13, "5", "Edu Eps", "PEN"), self.plan.chamadas)
+        self.assertIn(("atualizar", 14, "5", "Edu Eps", "PEN"), self.plan.chamadas)
+        self.assertEqual(self.a.remove_roles.call_args.args[0].name, "TOR")
+        self.assertIn("2 atualizado", i.followup.send.call_args.args[0])
+        self.assertEqual(pub.call_args.args[2], "503 | Shelby e 507 | Zé")
+
+    async def test_um_so_troca_nome_e_id(self):
+        i = inter(self.admin, self.g)
+        await main.atualizar_dados(i)
+        view = i.response.send_message.call_args.kwargs["view"]
+        view.pessoas = [self.a]
+        i = inter(self.admin, self.g)
+        await view.continuar(i, None)
+        modal = i.response.send_modal.call_args.args[0]
+        modal.nome, modal.id_novo, modal.autorizado = NS(value="Edu Novo"), NS(value="55"), NS(value="Rita")
+        i = inter(self.admin, self.g)
+        with patch.object(main, "publicar_atualizacao", AsyncMock()):
+            await modal.on_submit(i)
+        self.assertIn(("atualizar", 13, "55", "Edu Novo", "TOR"), self.plan.chamadas)
+        self.assertIn(("historico", "5", "55", "Edu Novo"), self.plan.chamadas)
+        self.a.edit.assert_awaited_with(nick="55 | Edu Novo", reason="Atualização de cadastro")
